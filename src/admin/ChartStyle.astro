@@ -1,0 +1,32 @@
+---
+/**
+ * Bars or lines, for every chart inside it. The switch itself is CSS (see
+ * dashboard.css). chart-style.js only remembers the choice, in a cookie, so the
+ * server draws the right one next time and nothing flickers.
+ */
+interface Props {
+  /** Names the cookie, so each group remembers its own. */
+  name: string;
+  label: string;
+}
+
+const { name, label } = Astro.props;
+const cookie = `chart-${name}`;
+const chosen = Astro.cookies.get(cookie)?.value === 'line' ? 'line' : 'bar';
+const STYLES = [['bar', 'Bars'], ['line', 'Lines']] as const;
+---
+
+<div class="chart-group">
+  <fieldset class="chart-style">
+    <legend>{label}</legend>
+    {
+      STYLES.map(([value, text]) => (
+        <label>
+          <input type="radio" name={cookie} value={value} checked={value === chosen} autocomplete="off" />
+          <span>{text}</span>
+        </label>
+      ))
+    }
+  </fieldset>
+  <slot />
+</div>

@@ -296,6 +296,18 @@ if (process.env.TEST_DATABASE_URL === undefined) {
     ]) {
       assert.ok(week.includes(words), `missing: ${words}`);
     }
+    // Bars unless a chart's own cookie says lines, and only 'line' is understood.
+    const chosen = async (cookie) => {
+      const { body } = await ask('/admin/health', { host, cookie: `${session}; ${cookie}` });
+      return [...body.matchAll(/<input[^>]*type="radio"[^>]*>/g)]
+        .filter(([input]) => /\schecked/.test(input))
+        .map(([input]) => `${/name="([^"]*)"/.exec(input)[1]}:${/value="([^"]*)"/.exec(input)[1]}`);
+    };
+    assert.deepEqual(await chosen('x=1'), ['chart-wide:bar', 'chart-grid:bar']);
+    assert.deepEqual(await chosen('chart-wide=line'), ['chart-wide:line', 'chart-grid:bar']);
+    assert.deepEqual(await chosen('chart-grid=line; chart-wide=junk'), ['chart-wide:bar', 'chart-grid:line']);
+    assert.ok(week.indexOf('Steps and strain') < week.indexOf('Recovery Green'));
+
     const day = await read('/admin/health?view=day&date=2026-12-27');
     for (const words of ['Sunday, December 27, 2026', 'Steps 5,003', 'Deep 1h 30m 20%', 'running 17:00']) {
       assert.ok(day.includes(words), `missing: ${words}`);

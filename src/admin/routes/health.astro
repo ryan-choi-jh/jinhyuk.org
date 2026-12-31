@@ -8,9 +8,11 @@
 export const prerender = false;
 
 import AdminLayout from '../AdminLayout.astro';
+import ChartStyle from '../ChartStyle.astro';
 import Columns from '../Columns.astro';
 import type { Column } from '../Columns.astro';
 import '../dashboard.css';
+import chartStyleScript from '../chart-style.js?url&no-inline';
 import refreshScript from '../refresh.js?url&no-inline';
 import { ownerOf } from '../server/gate.ts';
 import { CONNECTION_PATH, HEALTH_PATH, whoopConfig } from '../whoop/config.ts';
@@ -92,28 +94,52 @@ const inWeek =
 const BANDS = { green: 'Green', yellow: 'Yellow', red: 'Red' };
 const column = (
   on: string,
-  day: HealthDay | undefined,
-  value: number | null | undefined,
-  rest: Pick<Column, 'parts' | 'lines'> & Partial<Column>,
+  hasData: boolean,
+  rest: Pick<Column, 'bars' | 'points' | 'text'> & Partial<Column>,
 ): Column => ({
   date: shortDate(on),
   label: weekday(on),
   href: on > today ? null : link('day', on),
-  ...(value == null ? { parts: [], lines: [on > today ? 'Not yet' : 'No data'] } : rest),
+  ...(hasData ? rest : { bars: [], points: [], text: [on > today ? 'Not yet' : 'No data'] }),
 });
 
+const STEPS = 'var(--chart-steps)';
+const STRAIN = 'var(--chart-strain)';
+const SLEEP = 'var(--sleep-rem)';
+const stepsText = (day?: HealthDay) => (day?.steps == null ? 'No steps' : `${METRICS.steps.show(day.steps)} steps`);
+const strainText = (day?: HealthDay) => (day?.strain == null ? 'No strain' : `${METRICS.strain.show(day.strain)} strain`);
+const soFarText = (day?: HealthDay) => (day?.partial ? ['So far today'] : []);
+const bar = (value: number | null | undefined, color: string, right = false) => ({
+  parts: value == null ? [] : [{ value, color }],
+  right,
+});
+
+const both = inWeek.map(({ on, day }) =>
+  column(on, day?.steps != null || day?.strain != null, {
+    bars: [bar(day?.steps, STEPS), bar(day?.strain, STRAIN, true)],
+    points: [
+      { value: day?.steps ?? null, color: STEPS },
+      { value: day?.strain ?? null, color: STRAIN },
+    ],
+    text: [stepsText(day), strainText(day), ...soFarText(day)],
+    soFar: day?.partial,
+  }),
+);
 const steps = inWeek.map(({ on, day }) =>
-  column(on, day, day?.steps, {
-    parts: [{ value: day?.steps ?? 0, color: 'var(--chart-main)' }],
-    lines: [`${METRICS.steps.show(day?.steps ?? 0)} steps`, ...(day?.partial ? ['So far today'] : [])],
+  column(on, day?.steps != null, {
+    bars: [bar(day?.steps, STEPS)],
+    points: [{ value: day?.steps ?? null, color: STEPS }],
+    text: [stepsText(day), ...soFarText(day)],
     soFar: day?.partial,
   }),
 );
 const recovery = inWeek.map(({ on, day }) => {
   const band = recoveryBand(day?.recovery ?? 0);
-  return column(on, day, day?.recovery, {
-    parts: [{ value: day?.recovery ?? 0, color: `var(--recovery-${band})` }],
-    lines: [
+  const color = `var(--recovery-${band})`;
+  return column(on, day?.recovery != null, {
+    bars: [bar(day?.recovery, color)],
+    points: [{ value: day?.recovery ?? null, color }],
+    text: [
       `${METRICS.recovery.show(day?.recovery ?? 0)} recovery`,
       day?.calibrating ? 'WHOOP was calibrating' : BANDS[band],
       ...(day?.hrvMs == null ? [] : [`HRV ${METRICS.hrv.show(day.hrvMs)}`]),
@@ -121,14 +147,22 @@ const recovery = inWeek.map(({ on, day }) => {
   });
 });
 const sleep = inWeek.map(({ on, day }) =>
-  column(on, day, day?.asleepMs, {
-    parts: [
-      { value: day?.deepMs ?? 0, color: 'var(--sleep-deep)' },
-      { value: day?.remMs ?? 0, color: 'var(--sleep-rem)' },
-      { value: day?.lightMs ?? 0, color: 'var(--sleep-light)' },
+  column(on, day?.asleepMs != null, {
+    bars: [
+      {
+        parts: [
+          { value: day?.deepMs ?? 0, color: 'var(--sleep-deep)' },
+          { value: day?.remMs ?? 0, color: 'var(--sleep-rem)' },
+          { value: day?.lightMs ?? 0, color: 'var(--sleep-light)' },
+        ],
+      },
+    ],
+    points: [
+      { value: day?.asleepMs ?? null, color: SLEEP },
+      { value: day?.neededMs ?? null, color: 'var(--ink)' },
     ],
     mark: day?.neededMs,
-    lines: [
+    text: [
       `${hoursMinutes(day?.asleepMs ?? 0)} asleep`,
       `Deep ${hoursMinutes(day?.deepMs ?? 0)}`,
       `REM ${hoursMinutes(day?.remMs ?? 0)}`,
@@ -138,18 +172,20 @@ const sleep = inWeek.map(({ on, day }) =>
   }),
 );
 const strain = inWeek.map(({ on, day }) =>
-  column(on, day, day?.strain, {
-    parts: [{ value: day?.strain ?? 0, color: 'var(--chart-main)' }],
-    lines: [
-      `${METRICS.strain.show(day?.strain ?? 0)} strain`,
-      ...(day?.partial ? ['So far today'] : []),
-      ...(day?.workouts.map(({ sport }) => sport) ?? []),
-    ],
+  column(on, day?.strain != null, {
+    bars: [bar(day?.strain, STRAIN)],
+    points: [{ value: day?.strain ?? null, color: STRAIN }],
+    text: [strainText(day), ...soFarText(day), ...(day?.workouts.map(({ sport }) => sport) ?? [])],
     soFar: day?.partial,
   }),
 );
 const HOUR = 3_600_000;
-const stepTicks = ticks(Math.max(0, ...inWeek.map(({ day }) => day?.steps ?? 0)), [500, 1000, 2000, 3000, 4000, 5000, 10_000, 25_000]);
+const STEP_SIZES = [500, 1000, 2000, 3000, 4000, 5000, 10_000, 25_000];
+const mostSteps = Math.max(0, ...inWeek.map(({ day }) => day?.steps ?? 0));
+const stepTicks = ticks(mostSteps, STEP_SIZES);
+const STRAIN_TICKS = [0, 7, 14, 21];
+// As many gaps as strain has, so both axes sit on the same lines.
+const bothTicks = ticks(mostSteps, STEP_SIZES, STRAIN_TICKS.length - 1);
 const sleepTicks = ticks(
   Math.max(0, ...inWeek.map(({ day }) => Math.max(day?.asleepMs ?? 0, day?.neededMs ?? 0))),
   [2 * HOUR, 3 * HOUR, 4 * HOUR, 6 * HOUR],
@@ -165,6 +201,7 @@ const none = '–';
 
 <AdminLayout title="Health" owner={owner}>
   {shouldRefresh && <script is:inline defer slot="head" src={refreshScript}></script>}
+  {view === 'week' && <script is:inline defer slot="head" src={chartStyleScript}></script>}
   <header class="dash-head">
     <h1>Health</h1>
     {
@@ -233,28 +270,53 @@ const none = '–';
         </dl>
 
         {view === 'week' && (
-          <div class="dash-charts">
-            <Columns title="Steps" columns={steps} ticks={stepTicks} showTick={compact} />
-            <Columns
-              title="Recovery"
-              columns={recovery}
-              ticks={[0, 25, 50, 75, 100]}
-              showTick={(value) => `${value}%`}
-              legend={[
-                { name: 'Green, 67% and up', color: 'var(--recovery-green)' },
-                { name: 'Yellow', color: 'var(--recovery-yellow)' },
-                { name: 'Red, under 34%', color: 'var(--recovery-red)' },
-              ]}
-            />
-            <Columns
-              title="Sleep"
-              columns={sleep}
-              ticks={sleepTicks}
-              showTick={(value) => `${value / HOUR}h`}
-              legend={[...STAGES, { name: 'Needed', color: 'var(--ink)', mark: true }]}
-            />
-            <Columns title="Strain" columns={strain} ticks={[0, 7, 14, 21]} showTick={String} />
-          </div>
+          <>
+            <ChartStyle name="wide" label="Show steps and strain as">
+              <Columns
+                title="Steps and strain"
+                columns={both}
+                lines={[{ color: STEPS }, { color: STRAIN, right: true }]}
+                ticks={bothTicks}
+                showTick={compact}
+                rightTicks={STRAIN_TICKS}
+                legend={[
+                  { name: 'Steps, left axis', color: STEPS },
+                  { name: 'Strain, right axis', color: STRAIN },
+                ]}
+              />
+            </ChartStyle>
+            <ChartStyle name="grid" label="Show the four charts as">
+              <div class="dash-charts">
+                <Columns title="Steps" columns={steps} lines={[{ color: STEPS }]} ticks={stepTicks} showTick={compact} />
+                <Columns
+                  title="Recovery"
+                  columns={recovery}
+                  lines={[{ color: 'var(--muted)' }]}
+                  ticks={[0, 25, 50, 75, 100]}
+                  showTick={(value) => `${value}%`}
+                  legend={[
+                    { name: 'Green, 67% and up', color: 'var(--recovery-green)' },
+                    { name: 'Yellow', color: 'var(--recovery-yellow)' },
+                    { name: 'Red, under 34%', color: 'var(--recovery-red)' },
+                  ]}
+                />
+                <Columns
+                  title="Sleep"
+                  columns={sleep}
+                  lines={[{ color: SLEEP }, { color: 'var(--ink)', dashed: true }]}
+                  ticks={sleepTicks}
+                  showTick={(value) => `${value / HOUR}h`}
+                  legend={[
+                    ...STAGES.map(({ name, color }) => ({ name, color, only: 'bar' as const })),
+                    { name: 'Needed', color: 'var(--ink)', shape: 'line', only: 'bar' },
+                    { name: 'Asleep', color: SLEEP, only: 'line' },
+                    { name: 'Needed', color: 'var(--ink)', shape: 'dashed', only: 'line' },
+                  ]}
+                />
+                <Columns title="Strain" columns={strain} lines={[{ color: STRAIN }]} ticks={STRAIN_TICKS} showTick={String} />
+              </div>
+            </ChartStyle>
+          </>
         )}
 
         {view === 'day' && only?.asleepMs != null && (
@@ -266,7 +328,7 @@ const none = '–';
             <dl class="dash-list">
               {STAGES.map(({ name, color, key }) => (
                 <div>
-                  <dt><i class="chart-key" style={`background:${color}`} />{name}</dt>
+                  <dt><i class="chart-key" style={`--key:${color}`} />{name}</dt>
                   <dd>
                     {hoursMinutes(only[key] ?? 0)}
                     <span>{Math.round(((only[key] ?? 0) / (only.asleepMs || 1)) * 100)}%</span>

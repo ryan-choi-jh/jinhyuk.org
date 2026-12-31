@@ -1,8 +1,9 @@
-/* The dashboard. One blue ramp, checked against both backgrounds for contrast
-   and even steps. Not the site's accent: it sits too close to WHOOP's red in
+/* The dashboard. One blue ramp, and a magenta for strain that stays apart from
+   it for colour-blind eyes. Both checked against both backgrounds for contrast. Not the site's accent: it sits too close to WHOOP's red in
    light and to its yellow in dark, and those two mean something here. */
 .admin {
-  --chart-main: var(--sleep-rem);
+  --chart-steps: var(--sleep-rem);
+  --chart-strain: #c2408a;
   --sleep-deep: #0f4a96;
   --sleep-rem: #257de0;
   --sleep-light: #84b9f3;
@@ -13,6 +14,7 @@
 }
 
 :root[data-theme='dark'] .admin {
+  --chart-strain: #e24d8b;
   --sleep-deep: #1757ac;
   --sleep-rem: #338ced;
   --sleep-light: #9dc8f7;
@@ -125,31 +127,108 @@ span.dash-arrow {
 }
 
 .dash-dot,
-.chart-key,
-.chart-key-mark {
+.chart-key {
   display: inline-block;
   width: 10px;
   height: 10px;
   margin-right: 6px;
   border-radius: 3px;
+  background: var(--key);
 }
 
 .dash-dot {
   border-radius: 50%;
 }
 
-.chart-key-mark {
+.chart-key-line,
+.chart-key-dashed {
   width: 14px;
   height: 2px;
   border-radius: 0;
   vertical-align: 4px;
 }
 
+.chart-key-dashed {
+  background: linear-gradient(90deg, var(--key) 40%, transparent 40% 60%, var(--key) 60%);
+}
+
+.chart-group {
+  position: relative;
+  margin-top: 40px;
+}
+
+/* One chart alone has room for the toggle beside its title. */
+.chart-group:has(> .chart) .chart-style {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+.chart-group > .chart h2 {
+  line-height: 46px;
+}
+
+/* The choice shows one form of each chart and hides the other. */
+.chart-group:has(input[value='bar']:checked) .chart-only-line,
+.chart-group:has(input[value='line']:checked) .chart-only-bar {
+  display: none;
+}
+
+.chart-style {
+  display: flex;
+  width: fit-content;
+  margin: 0 0 16px auto;
+  padding: 3px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+
+.chart-style legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.chart-style label {
+  position: relative;
+  color: var(--muted);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.chart-style input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.chart-style span {
+  display: block;
+  padding: 0 14px;
+  border-radius: 5px;
+  line-height: 38px;
+}
+
+.chart-style input:checked + span {
+  background: var(--toggle-on);
+  color: var(--ink);
+}
+
+.chart-style input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .dash-charts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
   gap: 40px 48px;
-  margin-top: 40px;
 }
 
 .chart {
@@ -197,6 +276,15 @@ span.dash-arrow {
   transform: translateY(50%);
 }
 
+.chart-axis-right {
+  flex-basis: 28px;
+}
+
+.chart-axis-right span {
+  right: auto;
+  left: 8px;
+}
+
 .chart-plot {
   position: relative;
   flex: 1;
@@ -237,16 +325,46 @@ span.dash-arrow {
   height: 180px;
 }
 
-.chart-stack {
+.chart-bars {
   position: absolute;
-  bottom: 0;
-  left: 50%;
+  inset: 0;
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+}
+
+.chart-stack {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
   width: min(24px, 64%);
+}
+
+.chart-stack:not(:only-child) {
+  width: min(24px, 36%);
+}
+
+.chart-lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
   height: 100%;
-  transform: translateX(-50%);
+  overflow: visible;
+}
+
+.chart-lines line {
+  stroke-width: 2px;
+  stroke-linecap: round;
+}
+
+.chart-dot {
+  position: absolute;
+  left: 50%;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--paper);
+  border-radius: 50%;
+  transform: translate(-50%, 50%);
 }
 
 .chart-stack i {
@@ -264,8 +382,13 @@ span.dash-arrow {
   border-bottom: 0;
 }
 
-.chart-so-far .chart-stack {
+.chart-so-far .chart-stack i {
   opacity: 0.45;
+}
+
+/* Mixed with the page, not see-through, or the line would show in the dot. */
+.chart-so-far .chart-dot {
+  box-shadow: inset 0 0 0 5px color-mix(in srgb, var(--paper) 55%, transparent);
 }
 
 .chart-mark {
@@ -285,14 +408,13 @@ span.dash-arrow {
   text-align: center;
 }
 
-.chart-column:hover .chart-stack,
-.chart-column:focus-visible .chart-stack {
+.chart-column:is(:hover, :focus-visible) :is(.chart-stack, .chart-dot) {
   filter: brightness(1.12);
 }
 
 .chart-tip {
   position: absolute;
-  bottom: calc(100% - 24px);
+  bottom: calc(100% + 6px);
   left: 50%;
   z-index: 2;
   display: none;

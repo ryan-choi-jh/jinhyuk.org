@@ -1,36 +1,68 @@
 ---
 /**
- * A week of columns on one axis. Plain HTML, so it fits any width without a
- * script and its text never shrinks.
+ * A week of days, as bars and as lines. Both are on the page, and the toggle
+ * above (./ChartStyle.astro) decides which one shows, so switching is instant.
  *
- * Each column is a link to its day. Pointing at one, or tabbing to it, shows
- * its numbers. The page also carries a table with the same values.
+ * Mostly plain HTML, so it fits any width without a script and its text never
+ * shrinks. Only the lines between points are SVG, stretched to fit.
+ *
+ * Each day is a link. Pointing at one, or tabbing to it, shows its numbers. The
+ * page also carries a table with the same values.
  */
 export type Part = { value: number; color: string };
+/** One bar. Its parts are stacked, bottom to top. */
+export type Bar = { parts: Part[]; right?: boolean };
+/** Where a line passes this day. Null breaks the line. */
+export type Point = { value: number | null; color: string };
+export type Line = { color: string; right?: boolean; dashed?: boolean };
 export type Column = {
   date: string;
   label: string;
   href: string | null;
-  /** Bottom to top. Empty when there is nothing for the day. */
-  parts: Part[];
-  /** A target drawn across the column. */
+  /** Side by side. Empty when there is nothing for the day. */
+  bars: Bar[];
+  /** One for each of the chart's lines, in the same order. */
+  points: Point[];
+  /** A target drawn across the bar. */
   mark?: number | null;
   soFar?: boolean;
   /** The first line is the headline. */
-  lines: string[];
+  text: string[];
 };
+type Key = { name: string; color: string; shape?: 'line' | 'dashed'; only?: 'bar' | 'line' };
 
 interface Props {
   title: string;
   columns: Column[];
+  lines: Line[];
   ticks: number[];
   showTick: (value: number) => string;
-  legend?: { name: string; color: string; mark?: boolean }[];
+  /** A second axis. Give it as many ticks as the first, so they share a grid. */
+  rightTicks?: number[];
+  legend?: Key[];
 }
 
-const { title, columns, ticks, showTick, legend = [] } = Astro.props;
-const top = ticks.at(-1) ?? 1;
-const percent = (value: number) => `${Math.min(100, (value / top) * 100).toFixed(2)}%`;
+const { title, columns, lines, ticks, showTick, rightTicks, legend = [] } = Astro.props;
+const share = (value: number, right = false) =>
+  Math.min(100, (value / ((right ? rightTicks : ticks)?.at(-1) || 1)) * 100);
+const percent = (value: number, right = false) => `${share(value, right).toFixed(2)}%`;
+
+const segments = lines.flatMap(({ color, right, dashed }, line) =>
+  columns.slice(1).flatMap((column, index) => {
+    const from = columns[index]?.points[line]?.value;
+    const to = column.points[line]?.value;
+    if (from == null || to == null) return [];
+    return [{
+      x1: index + 0.5,
+      x2: index + 1.5,
+      y1: 100 - share(from, right),
+      y2: 100 - share(to, right),
+      color,
+      dashed,
+      soFar: column.soFar,
+    }];
+  }),
+);
 ---
 
 <section class="chart">
@@ -38,8 +70,10 @@ const percent = (value: number) => `${Math.min(100, (value / top) * 100).toFixed
   {
     legend.length > 0 && (
       <ul class="chart-legend">
-        {legend.map(({ name, color, mark }) => (
-          <li><i class={mark ? 'chart-key-mark' : 'chart-key'} style={`background:${color}`} />{name}</li>
+        {legend.map(({ name, color, shape, only }) => (
+          <li class={only && `chart-only-${only}`}>
+            <i class:list={['chart-key', shape && `chart-key-${shape}`]} style={`--key:${color}`} />{name}
+          </li>
         ))}
       </ul>
     )
@@ -50,27 +84,54 @@ const percent = (value: number) => `${Math.min(100, (value / top) * 100).toFixed
     </div>
     <div class="chart-plot">
       {ticks.map((tick) => <i class="chart-grid" style={`bottom:${percent(tick)}`} />)}
+      <svg
+        class="chart-lines chart-only-line"
+        viewBox={`0 0 ${columns.length} 100`}
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        {segments.map(({ x1, x2, y1, y2, color, dashed, soFar }) => (
+          <line
+            {x1} {x2} {y1} {y2}
+            style={`stroke:${color}`}
+            stroke-dasharray={dashed ? '6 4' : undefined}
+            opacity={soFar ? 0.45 : undefined}
+            vector-effect="non-scaling-stroke"
+          />
+        ))}
+      </svg>
       <ol>
         {
-          columns.map(({ date, label, href, parts, mark, soFar, lines }) => {
+          columns.map(({ date, label, href, bars, points, mark, soFar, text }) => {
             const Tag = href === null ? 'span' : 'a';
             return (
               <li>
                 <Tag
                   class:list={['chart-column', { 'chart-so-far': soFar }]}
                   href={href ?? undefined}
-                  aria-label={`${date}: ${lines.join(', ')}`}
+                  aria-label={`${date}: ${text.join(', ')}`}
                 >
-                  {/* Top first, because the stack is laid out downwards. */}
-                  <span class="chart-stack">
-                    {[...parts].reverse().map((part) => (
-                      <i style={`height:${percent(part.value)};background:${part.color}`} />
+                  <span class="chart-bars chart-only-bar">
+                    {bars.map(({ parts, right }) => (
+                      <span class="chart-stack">
+                        {/* Top first, because the stack is laid out downwards. */}
+                        {[...parts].reverse().map((part) => (
+                          <i style={`height:${percent(part.value, right)};background:${part.color}`} />
+                        ))}
+                      </span>
                     ))}
                   </span>
-                  {mark != null && <i class="chart-mark" style={`bottom:${percent(mark)}`} />}
+                  {mark != null && <i class="chart-mark chart-only-bar" style={`bottom:${percent(mark)}`} />}
+                  {points.map(({ value, color }, index) =>
+                    value !== null && !lines[index]?.dashed && (
+                      <i
+                        class="chart-dot chart-only-line"
+                        style={`bottom:${percent(value, lines[index]?.right)};background:${color}`}
+                      />
+                    ))}
                   <span class="chart-tip" aria-hidden="true">
-                    <b>{lines[0]}</b>
-                    {lines.slice(1).map((line) => <span>{line}</span>)}
+                    <b>{text[0]}</b>
+                    {text.slice(1).map((line) => <span>{line}</span>)}
                     <span>{date}</span>
                   </span>
                 </Tag>
@@ -81,5 +142,12 @@ const percent = (value: number) => `${Math.min(100, (value / top) * 100).toFixed
         }
       </ol>
     </div>
+    {
+      rightTicks && (
+        <div class="chart-axis chart-axis-right" aria-hidden="true">
+          {rightTicks.map((tick) => <span style={`bottom:${percent(tick, true)}`}>{tick}</span>)}
+        </div>
+      )
+    }
   </div>
 </section>
