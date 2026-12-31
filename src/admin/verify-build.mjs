@@ -23,7 +23,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ADMIN_HOST, ADMIN_ROUTES } from './routes.mjs';
-import { fakeWhoop, invented } from './whoop/fake.mjs';
+import { fakeWhoop, inventedHistory } from './whoop/fake.mjs';
 
 const REPO = fileURLToPath(new URL('../../', import.meta.url));
 const ASTRO = path.join(REPO, 'node_modules/astro/astro.js');
@@ -61,7 +61,7 @@ build([], { PUBLIC_EDITOR_BUILD: '1' });
 
 process.env.KEYSTATIC_GITHUB_CLIENT_SECRET = 'stand-in';
 for (const name of ['WHOOP_CLIENT_ID', 'WHOOP_CLIENT_SECRET', 'DATABASE_URL']) delete process.env[name];
-const whoop = fakeWhoop({ clientId: 'client', clientSecret: 'client-secret', cycles: invented(60, 40) });
+const whoop = fakeWhoop({ clientId: 'client', clientSecret: 'client-secret', ...inventedHistory(60) });
 const people = { 'owner-token': 'ryan-choi-jh', 'other-token': 'someone-else' };
 globalThis.fetch = async (input, init) => {
   const url = String(input);
@@ -118,7 +118,7 @@ const owned = everyOwned.filter((route) => !route.startsWith('/api/'));
 
 for (const route of everyOwned.filter((pattern) => pattern.startsWith('/api/'))) {
   await check(`${route}: signed out, forged and wrong account are refused`, async () => {
-    const method = route.endsWith('/disconnect') ? 'POST' : 'GET';
+    const method = /disconnect$|sync$/.test(route) ? 'POST' : 'GET';
     for (const [cookie, status] of [[undefined, 401], [as('forged'), 401], [as('other-token'), 403]]) {
       const answer = await ask(route, { method, cookie, headers: { origin: ORIGIN } });
       assert.equal(answer.status, status);
@@ -256,14 +256,24 @@ if (process.env.TEST_DATABASE_URL === undefined) {
     assert.match((await callback(`code=code&state=${state}`)).headers.location, /whoop=connected$/);
 
     const health = await ask('/admin/health?whoop=connected', { host, cookie: session });
-    assert.match(health.body, /Check step history/);
+    assert.match(health.body, /Import my history/);
     assert.doesNotMatch(health.body, /access-1|refresh-1|client-secret/);
     const odd = await ask('/admin/health?whoop=constructor', { host, cookie: session });
     assert.doesNotMatch(odd.body, /admin-notice" role/);
     const steps = await ask('/admin/health/steps', { host, cookie: session });
-    assert.match(steps.body, /earliest day with steps here is 2026-11-20/);
+    assert.match(steps.body, /earliest day with steps here is 2026-10-31/);
 
     const headers = { origin: `https://${host}` };
+    const post = (path) => ask(path, { host, cookie: session, method: 'POST', headers });
+    assert.match((await post('/api/admin/health/sync')).headers.location, /whoop=synced$/);
+    assert.match((await post('/api/admin/health/sync')).headers.location, /whoop=synced$/);
+    const saved = await ask('/admin/health', { host, cookie: session });
+    assert.match(saved.body, /whole WHOOP history is saved/);
+    assert.match(saved.body, /Workouts<\/th><td[^>]*>20</);
+    const days = await ask('/admin/health/days?to=2026-12-29', { host, cookie: session });
+    const [row] = days.body.match(/<tr[^>]*>(?:(?!<\/tr>)[\s\S])*2026-12-29[\s\S]*?<\/tr>/);
+    const cells = [...row.matchAll(/<td[^>]*>([^<]*)</g)].map((match) => match[1]);
+    assert.deepEqual(cells, ['5,001', '60%', '48', '55', '7:30', '90%', '11.0', '2,000', '–', '–']);
     const off = await ask('/api/admin/whoop/disconnect', { host, cookie: session, method: 'POST', headers });
     assert.match(off.headers.location, /whoop=disconnected$/);
     assert.ok(whoop.state.revoked);

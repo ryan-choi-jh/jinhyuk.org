@@ -9,6 +9,7 @@
 
 import { whoopGet } from './client.ts';
 import type { WhoopConfig } from './config.ts';
+import { localDate } from './days.ts';
 import type { ConnectionStore } from './store.ts';
 
 export type Cycle = { start: string; timezone_offset: string; step_count?: number | null };
@@ -22,13 +23,6 @@ export type StepHistory = {
 };
 
 const PAGE = '25';
-
-/** The date on the wall where the cycle was recorded, not in UTC. */
-export function localDate(start: string, offset: string): string {
-  const match = /^([+-])(\d{2}):?(\d{2})$/.exec(offset);
-  const minutes = match === null ? 0 : (match[1] === '-' ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3]));
-  return new Date(new Date(start).getTime() + minutes * 60_000).toISOString().slice(0, 10);
-}
 
 /** Newest first, which is how WHOOP sends them. Zero steps is data; null is not. */
 export function tally(cycles: readonly Cycle[]): Pick<StepHistory, 'months' | 'firstWithSteps'> {

@@ -5,8 +5,10 @@ export const prerender = false;
 import AdminLayout from '../AdminLayout.astro';
 import { ownerOf } from '../server/gate.ts';
 import { SCOPES, whoopConfig } from '../whoop/config.ts';
-import { storeFor } from '../whoop/store.ts';
+import { storesFor } from '../whoop/store.ts';
 import type { Connection } from '../whoop/store.ts';
+import { KINDS } from '../whoop/records.ts';
+import type { Kind, SyncState } from '../whoop/records.ts';
 
 const owner = ownerOf(Astro.locals);
 
@@ -18,6 +20,10 @@ const OUTCOMES: Record<string, string> = {
   'no-refresh-token': 'WHOOP did not allow lasting access. Check that the app may use the offline scope.',
   database: 'The database could not be reached, so nothing was changed.',
   failed: 'That did not work. Please try again in a few minutes.',
+  synced: 'Everything is up to date.',
+  more: 'Part of your history is saved. Press the button again to carry on.',
+  paused: 'WHOOP asked for a pause. What was read is saved. Carry on in a minute.',
+  'sync-failed': 'WHOOP stopped answering. What was read is saved. Try again in a few minutes.',
   disconnected: 'WHOOP is disconnected, and WHOOP has removed this app’s access.',
   forgotten:
     'The connection was deleted here, but WHOOP did not confirm it. To be sure, remove this app’s access in your WHOOP account.',
@@ -28,14 +34,28 @@ const notice = Object.hasOwn(OUTCOMES, asked) ? OUTCOMES[asked] : undefined;
 const settings = whoopConfig();
 let connection: Connection | null = null;
 let databaseDown = false;
+let states: Partial<Record<Kind, SyncState>> = {};
+let counts: Record<Kind, number> = { cycle: 0, recovery: 0, sleep: 0, workout: 0 };
 if ('config' in settings) {
   try {
-    connection = await storeFor(settings.config.databaseUrl).read();
+    const stores = storesFor(settings.config.databaseUrl);
+    [connection, states, counts] = await Promise.all([
+      stores.connection.read(),
+      stores.records.syncStates(),
+      stores.records.counts(),
+    ]);
   } catch {
     databaseDown = true;
     console.error('Health page: the database could not be read');
   }
 }
+const started = KINDS.some((kind) => states[kind] !== undefined);
+const complete = KINDS.every((kind) => states[kind]?.complete === true);
+const NAMES: Record<Kind, string> = { cycle: 'Days', recovery: 'Recoveries', sleep: 'Sleeps and naps', workout: 'Workouts' };
+const syncedAt = complete ? Math.min(...KINDS.map((kind) => states[kind]?.syncedAt.getTime() ?? 0)) : 0;
+const minutes = Math.round((Date.now() - syncedAt) / 60_000);
+const ago =
+  minutes < 1 ? 'just now' : minutes < 120 ? `${minutes} min ago` : minutes < 2880 ? `${Math.round(minutes / 60)} hours ago` : `${Math.round(minutes / 1440)} days ago`;
 const granted = connection?.scopes.split(' ') ?? [];
 const notGranted = SCOPES.filter((scope) => !granted.includes(scope));
 ---
@@ -65,19 +85,47 @@ const notGranted = SCOPES.filter((scope) => !granted.includes(scope));
         </>
       ) : (
         <>
-          <p>WHOOP is connected. No health data has been saved yet.</p>
+          <p>
+            {complete
+              ? `Your whole WHOOP history is saved. Last updated ${ago}.`
+              : started
+                ? 'Your WHOOP history is partly saved.'
+                : 'WHOOP is connected. No health data has been saved yet.'}
+          </p>
           {notGranted.length > 0 && (
             <p>WHOOP did not grant: {notGranted.join(', ')}. Reconnect to add them.</p>
           )}
-          <a class="admin-button" href="/admin/health/steps">Check step history</a>
+          <form method="post" action="/api/admin/health/sync">
+            <button class="admin-button" type="submit">
+              {complete ? 'Update now' : started ? 'Carry on importing' : 'Import my history'}
+            </button>
+          </form>
+          {!complete && <p class="admin-hint">Each press can take up to half a minute.</p>}
         </>
       )
     }
   </section>
   {
+    started && (
+      <>
+        <table class="admin-table">
+          <thead><tr><th scope="col">Saved</th><th scope="col">Records</th></tr></thead>
+          <tbody>
+            {KINDS.map((kind) => (
+              <tr><th scope="row">{NAMES[kind]}</th><td>{counts[kind].toLocaleString('en-US')}</td></tr>
+            ))}
+          </tbody>
+        </table>
+        <p><a href="/admin/health/days">See the saved days</a></p>
+        <p><a href="/admin/health/steps">Check how far back steps go</a></p>
+      </>
+    )
+  }
+  {
     connection !== null && (
       <form class="admin-quiet" method="post" action="/api/admin/whoop/disconnect">
         <button type="submit">Disconnect WHOOP</button>
+        {started && <p class="admin-hint">Disconnecting keeps the data already saved here.</p>}
       </form>
     )
   }

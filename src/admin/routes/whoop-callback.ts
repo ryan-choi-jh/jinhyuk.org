@@ -11,7 +11,7 @@ import { ownerOf } from '../server/gate.ts';
 import { WhoopError, connect } from '../whoop/client.ts';
 import { CALLBACK_PATH, HEALTH_PATH, whoopConfig } from '../whoop/config.ts';
 import { STATE_COOKIE, STATE_COOKIE_OPTIONS } from '../whoop/state.ts';
-import { storeFor } from '../whoop/store.ts';
+import { storesFor } from '../whoop/store.ts';
 
 export const prerender = false;
 
@@ -32,7 +32,7 @@ export const GET: APIRoute = async ({ cookies, locals, url }) => {
   if (!code) return back('failed');
 
   try {
-    await connect(settings.config, storeFor(settings.config.databaseUrl), code, url.origin + CALLBACK_PATH);
+    await connect(settings.config, storesFor(settings.config.databaseUrl).connection, code, url.origin + CALLBACK_PATH);
     return back('connected');
   } catch (error) {
     // The kind of failure only: a database error can quote the row it refused.

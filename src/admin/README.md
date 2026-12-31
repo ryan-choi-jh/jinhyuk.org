@@ -8,7 +8,7 @@ in the editor build on Vercel. The public site on GitHub Pages has none of it.
 | `routes.mjs` | Every admin route and who may have it. `astro.config.mjs` mounts from it |
 | `server/gate.ts` | The middleware in front of every admin route |
 | `server/owner.ts` | Asks GitHub whose session this is |
-| `whoop/` | Signing in to WHOOP, the stored tokens, and reading its API |
+| `whoop/` | Signing in to WHOOP, copying its records, and turning them into days |
 | `AdminLayout.astro` | The page frame. No analytics, no inline script |
 | `verify.ts` | The gate's cases, offline. Part of `npm run cms:check` |
 | `verify-build.mjs` | The same questions asked of the real builds |
@@ -29,6 +29,8 @@ in the editor build on Vercel. The public site on GitHub Pages has none of it.
    health data, and errors end up in Vercel's logs.
 7. **Only `whoop/client.ts` refreshes a token**, and only while holding the
    stored row. WHOOP kills both old tokens on every refresh.
+8. **Records are saved as WHOOP sent them.** The rules for what a day is live
+   in `whoop/days.ts` and run on reading, so changing one needs no new import.
 
 ## Running it
 
@@ -55,7 +57,8 @@ then <http://localhost:4321/admin>.
 ## Testing against a real Postgres
 
 The checks run without a database and say what they skipped. To run it all, use
-a throwaway one. **Its `whoop_connection` table is dropped.**
+a throwaway one. **Its `whoop_*` tables are
+dropped.**
 
 ```
 TEST_DATABASE_URL=postgres://localhost/scratch node src/admin/whoop/verify.ts

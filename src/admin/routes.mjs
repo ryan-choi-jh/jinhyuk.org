@@ -29,6 +29,8 @@ export const ADMIN_ROUTES = [
   { pattern: ADMIN_ROOT, entrypoint: './src/admin/routes/index.astro', protection: 'owner' },
   { pattern: '/admin/health', entrypoint: './src/admin/routes/health.astro', protection: 'owner' },
   { pattern: '/admin/health/steps', entrypoint: './src/admin/routes/health-steps.astro', protection: 'owner' },
+  { pattern: '/admin/health/days', entrypoint: './src/admin/routes/health-days.astro', protection: 'owner' },
+  { pattern: '/api/admin/health/sync', entrypoint: './src/admin/routes/health-sync.ts', protection: 'owner' },
   { pattern: '/api/admin/whoop/login', entrypoint: './src/admin/routes/whoop-login.ts', protection: 'owner' },
   { pattern: '/api/admin/whoop/callback', entrypoint: './src/admin/routes/whoop-callback.ts', protection: 'owner' },
   { pattern: '/api/admin/whoop/disconnect', entrypoint: './src/admin/routes/whoop-disconnect.ts', protection: 'owner' },

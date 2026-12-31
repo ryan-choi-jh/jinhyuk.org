@@ -91,8 +91,11 @@
   display: inline-block;
   padding: 10px 18px;
   border-radius: 6px;
+  border: 0;
   background: var(--ink);
   color: var(--paper);
+  font: inherit;
+  cursor: pointer;
 }
 
 .admin-empty {
@@ -156,4 +159,23 @@
 .admin-main p a {
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+.admin-main .admin-hint {
+  margin: 12px 0 0;
+  font-size: 14px;
+}
+
+.admin-scroll {
+  overflow-x: auto;
+}
+
+.admin-table-wide {
+  max-width: none;
+  white-space: nowrap;
+}
+
+.admin-table-wide th + th,
+.admin-table-wide td {
+  padding-left: 20px;
 }

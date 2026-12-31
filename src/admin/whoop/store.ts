@@ -5,7 +5,11 @@
  * so there is one connection, and the table refuses a second.
  */
 
-import pg from 'pg';
+import type pg from 'pg';
+
+import { once, openPool } from './db.ts';
+import { postgresRecords } from './records.ts';
+import type { RecordStore } from './records.ts';
 
 export type Connection = {
   accessToken: string; // sealed
@@ -67,25 +71,8 @@ function fromRow(row: Row | undefined): Connection | null {
   };
 }
 
-export function postgresStore(databaseUrl: string): ConnectionStore & { end(): Promise<void> } {
-  const pool = new pg.Pool({
-    connectionString: databaseUrl,
-    max: 3,
-    idleTimeoutMillis: 5_000,
-    connectionTimeoutMillis: 10_000,
-  });
-  // Without a listener, a dropped idle connection would crash the function.
-  pool.on('error', () => {});
-
-  let ready: Promise<unknown> | null = null;
-  function prepare(): Promise<unknown> {
-    ready ??= pool.query(CREATE).catch((error: unknown) => {
-      ready = null;
-      throw error;
-    });
-    return ready;
-  }
-
+export function postgresStore(pool: pg.Pool): ConnectionStore {
+  const prepare = once(pool, CREATE);
   return {
     async read() {
       await prepare();
@@ -119,14 +106,16 @@ export function postgresStore(databaseUrl: string): ConnectionStore & { end(): P
         client.release(broken);
       }
     },
-    end: () => pool.end(),
   };
 }
 
-let shared: { url: string; store: ConnectionStore } | null = null;
+type Stores = { connection: ConnectionStore; records: RecordStore };
+let shared: { url: string; stores: Stores } | null = null;
 
-/** One pool per running function, however many requests it serves. */
-export function storeFor(databaseUrl: string): ConnectionStore {
-  if (shared?.url !== databaseUrl) shared = { url: databaseUrl, store: postgresStore(databaseUrl) };
-  return shared.store;
+export function storesFor(databaseUrl: string): Stores {
+  if (shared?.url !== databaseUrl) {
+    const pool = openPool(databaseUrl);
+    shared = { url: databaseUrl, stores: { connection: postgresStore(pool), records: postgresRecords(pool) } };
+  }
+  return shared.stores;
 }

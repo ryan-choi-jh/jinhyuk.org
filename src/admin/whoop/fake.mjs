@@ -9,8 +9,21 @@
 const TOKEN_URL = 'https://api.prod.whoop.com/oauth/oauth2/token';
 const API = 'https://api.prod.whoop.com/developer';
 
-export function fakeWhoop({ clientId, clientSecret, cycles = [] }) {
+/**
+ * @param {{ clientId: string, clientSecret: string, cycles?: any[], recoveries?: any[], sleeps?: any[], workouts?: any[] }} options
+ */
+export function fakeWhoop({ clientId, clientSecret, cycles = [], recoveries = [], sleeps = [], workouts = [] }) {
+  /**
+   * @type {{ codes: Map<any, string>, access: string | null, refresh: string | null, serial: number,
+   *   refreshes: number, revoked: boolean, mode: string | number, withoutRefreshToken: boolean,
+   *   lastPages: (string | null)[], pagesLeft: number, tokenEpoch: string, data: Record<string, any[]> }}
+   */
   const state = {
+    /** Collection pages it will still answer before saying 429. */
+    pagesLeft: Infinity,
+    /** Change it and every page token handed out before stops working. */
+    tokenEpoch: 'a',
+    data: { '/v2/cycle': cycles, '/v2/recovery': recoveries, '/v2/activity/sleep': sleeps, '/v2/activity/workout': workouts },
     codes: new Map(), // code -> redirect_uri
     access: null,
     refresh: null,
@@ -65,15 +78,25 @@ export function fakeWhoop({ clientId, clientSecret, cycles = [] }) {
       state.access = state.refresh = null;
       return new Response(null, { status: 204 });
     }
-    if (url.pathname === '/developer/v2/cycle') {
-      state.lastPages.push(url.searchParams.get('nextToken'));
+    const all = state.data[url.pathname.replace('/developer', '')];
+    if (all !== undefined) {
+      if (state.pagesLeft <= 0) return json({}, 429);
+      state.pagesLeft -= 1;
+      const pageToken = url.searchParams.get('nextToken');
+      state.lastPages.push(pageToken);
       const limit = Number(url.searchParams.get('limit') ?? 10);
-      if (limit > 25) return json({}, 400);
+      const [epoch, offset] = pageToken === null ? [state.tokenEpoch, '0'] : pageToken.split('-');
+      if (limit > 25 || epoch !== state.tokenEpoch) return json({}, 400);
+      const time = (record) => Date.parse(record.start ?? record.created_at);
+      const start = url.searchParams.get('start');
       const end = url.searchParams.get('end');
-      const all = cycles.filter((c) => end === null || Date.parse(c.start) < Date.parse(end));
-      const from = Number(url.searchParams.get('nextToken') ?? 0);
-      const next = from + limit < all.length ? { next_token: String(from + limit) } : {};
-      return json({ records: all.slice(from, from + limit), ...next });
+      const matching = all
+        .filter((record) => start === null || time(record) >= Date.parse(start))
+        .filter((record) => end === null || time(record) < Date.parse(end))
+        .sort((a, b) => time(b) - time(a));
+      const from = Number(offset);
+      const next = from + limit < matching.length ? { next_token: `${epoch}-${from + limit}` } : {};
+      return json({ records: matching.slice(from, from + limit), ...next });
     }
     return json({}, 404);
   }
@@ -88,4 +111,52 @@ export function invented(count, withSteps) {
     timezone_offset: '-08:00',
     step_count: index < withSteps ? 5000 + index : null,
   }));
+}
+
+/** The same days with a night, a recovery and, every third day, a workout. */
+export function inventedHistory(count) {
+  const cycles = invented(count, count).map((cycle, index) => ({
+    ...cycle,
+    start: new Date(Date.parse(cycle.start) - 3_600_000).toISOString(), // 10 pm the evening before
+    end: index === 0 ? null : new Date(Date.parse(cycle.start) + 82_800_000).toISOString(),
+    score_state: 'SCORED',
+    score: { strain: 10 + (index % 5), kilojoule: 8368, average_heart_rate: 70, max_heart_rate: 150 },
+  }));
+  const hours = (start, n) => new Date(Date.parse(start) + n * 3_600_000).toISOString();
+  const recoveries = cycles.map((cycle) => ({
+    cycle_id: cycle.id,
+    sleep_id: `sleep-${cycle.id}`,
+    created_at: hours(cycle.start, 9),
+    score_state: 'SCORED',
+    score: { user_calibrating: false, recovery_score: 60, resting_heart_rate: 55, hrv_rmssd_milli: 48.4 },
+  }));
+  const sleeps = cycles.map((cycle) => ({
+    id: `sleep-${cycle.id}`,
+    cycle_id: cycle.id,
+    start: cycle.start,
+    end: hours(cycle.start, 8),
+    timezone_offset: '-08:00',
+    nap: false,
+    score_state: 'SCORED',
+    score: {
+      stage_summary: {
+        total_light_sleep_time_milli: 4 * 3_600_000,
+        total_slow_wave_sleep_time_milli: 1.5 * 3_600_000,
+        total_rem_sleep_time_milli: 2 * 3_600_000,
+      },
+      sleep_performance_percentage: 90,
+    },
+  }));
+  const workouts = cycles
+    .filter((_, index) => index % 3 === 0)
+    .map((cycle) => ({
+      id: `workout-${cycle.id}`,
+      start: hours(cycle.start, 19),
+      end: hours(cycle.start, 20),
+      timezone_offset: '-08:00',
+      sport_name: 'running',
+      score_state: 'SCORED',
+      score: { strain: 8 },
+    }));
+  return { cycles, recoveries, sleeps, workouts };
 }

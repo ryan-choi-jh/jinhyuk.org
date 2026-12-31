@@ -9,7 +9,7 @@ import type { WhoopProblem } from '../whoop/client.ts';
 import { HEALTH_PATH, whoopConfig } from '../whoop/config.ts';
 import { stepHistory } from '../whoop/steps.ts';
 import type { StepHistory } from '../whoop/steps.ts';
-import { storeFor } from '../whoop/store.ts';
+import { storesFor } from '../whoop/store.ts';
 
 const owner = ownerOf(Astro.locals);
 
@@ -19,6 +19,7 @@ const PROBLEMS: Record<WhoopProblem, string> = {
   refused: 'WHOOP did not allow this app to read your cycles.',
   'no-refresh-token': 'WHOOP needs you to sign in again.',
   'rate-limited': 'WHOOP asked for a pause. Try again in a minute.',
+  'bad-request': 'WHOOP did not answer. Try again in a few minutes.',
   unavailable: 'WHOOP did not answer. Try again in a few minutes.',
 };
 
@@ -30,7 +31,7 @@ let problem = PROBLEMS['not-connected'];
 const settings = whoopConfig();
 if ('config' in settings) {
   try {
-    history = await stepHistory(settings.config, storeFor(settings.config.databaseUrl), { before });
+    history = await stepHistory(settings.config, storesFor(settings.config.databaseUrl).connection, { before });
   } catch (error) {
     problem = error instanceof WhoopError ? PROBLEMS[error.problem] : 'The database could not be reached.';
     console.error('Step history failed:', error instanceof WhoopError ? error.message : 'database');

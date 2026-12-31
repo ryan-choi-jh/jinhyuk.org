@@ -27,6 +27,8 @@ export type WhoopProblem =
   | 'refused'
   | 'no-refresh-token'
   | 'rate-limited'
+  /** WHOOP did not understand the question, such as a page token it has forgotten. */
+  | 'bad-request'
   | 'unavailable';
 
 export class WhoopError extends Error {
@@ -162,6 +164,7 @@ export async function whoopGet(
   }
   if (response.ok) return response.json();
   await response.body?.cancel();
+  if (response.status === 400) throw new WhoopError('bad-request', path);
   if (response.status === 429) throw new WhoopError('rate-limited', path);
   if (response.status === 401 || response.status === 403) throw new WhoopError('refused', path);
   throw new WhoopError('unavailable', `${path} ${response.status}`);

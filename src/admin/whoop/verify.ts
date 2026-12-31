@@ -6,7 +6,7 @@
  *
  * Connecting to WHOOP and staying connected, against an invented WHOOP. With
  * TEST_DATABASE_URL the same cases also run on a real Postgres, which is the
- * only way to see the row lock work. That database's whoop_connection table is
+ * only way to see the row lock work. That database's whoop_* tables are
  * DROPPED, so never point it at the real one.
  */
 
@@ -16,11 +16,17 @@ import pg from 'pg';
 
 import { WhoopError, accessToken, authorizeUrl, connect, disconnect, whoopGet } from './client.ts';
 import { whoopConfig } from './config.ts';
-import { fakeWhoop, invented } from './fake.mjs';
+import { addDays, localDate, toDays } from './days.ts';
+import type { RawCycle, RawSleep } from './days.ts';
+import { openPool } from './db.ts';
+import { fakeWhoop, invented, inventedHistory } from './fake.mjs';
+import { postgresRecords } from './records.ts';
+import type { Kind, RecordStore, Saved, SyncState } from './records.ts';
 import { open, seal } from './seal.ts';
-import { localDate, stepHistory, tally } from './steps.ts';
+import { stepHistory, tally } from './steps.ts';
 import { postgresStore } from './store.ts';
 import type { Connection, ConnectionStore } from './store.ts';
+import { sync } from './sync.ts';
 
 const config = { clientId: 'client', clientSecret: 'client-secret', databaseUrl: 'unused' };
 const REDIRECT = 'https://jinhyuk-editor.vercel.app/api/admin/whoop/callback';
@@ -199,7 +205,122 @@ async function connectionCases(label: string, fresh: () => Promise<ConnectionSto
   });
 }
 
+function memoryRecords(): RecordStore {
+  const rows = new Map<string, Saved & { kind: Kind }>();
+  const states: Partial<Record<Kind, SyncState>> = {};
+  const all = (kind: Kind) => [...rows.values()].filter((row) => row.kind === kind);
+  const save = async (kind: Kind, records: readonly Saved[], state: SyncState) => {
+    for (const record of records) rows.set(`${kind}:${record.id}`, { ...record, kind });
+    states[kind] = state;
+  };
+  return {
+    syncStates: async () => ({ ...states }),
+    save,
+    replace: async (kind, since, records, state) => {
+      const recent = (row: Saved) => Date.parse(row.at) >= since.getTime();
+      const cycles = new Set(all('cycle').filter(recent).map((row) => row.id));
+      for (const row of all(kind)) {
+        if (kind === 'recovery' ? cycles.has(row.id) : recent(row)) rows.delete(`${kind}:${row.id}`);
+      }
+      await save(kind, records, state);
+    },
+    between: async (kind, from, to) =>
+      all(kind)
+        .filter((row) => Date.parse(row.at) >= from.getTime() && Date.parse(row.at) < to.getTime())
+        .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+        .map((row) => row.raw),
+    recoveriesFor: async (ids) => ids.flatMap((id) => rows.get(`recovery:${id}`)?.raw ?? []),
+    counts: async () => ({
+      cycle: all('cycle').length,
+      recovery: all('recovery').length,
+      sleep: all('sleep').length,
+      workout: all('workout').length,
+    }),
+  };
+}
+
+async function syncCases(label: string, fresh: () => Promise<RecordStore>): Promise<void> {
+  console.log(`\nThe import, ${label}`);
+  const now = new Date('2026-12-31T00:00:00Z');
+  const FULL = { cycle: 90, recovery: 90, sleep: 90, workout: 30 };
+  async function begin() {
+    whoop = fakeWhoop({ ...config, ...inventedHistory(90) });
+    const connection = memoryStore();
+    whoop.state.codes.set('code', REDIRECT);
+    await connect(config, connection, 'code', REDIRECT);
+    return { connection, records: await fresh() };
+  }
+  const list = (path: string) => whoop.state.data[path] as Array<Record<string, any>>;
+
+  await check('everything is copied, exactly as it was sent', async () => {
+    const { connection, records } = await begin();
+    assert.deepEqual(await sync(config, connection, records, { now }), { finished: true });
+    assert.deepEqual(await records.counts(), FULL);
+    const [first] = await records.between('cycle', new Date('2026-12-28T00:00:00Z'), new Date('2026-12-29T00:00:00Z'));
+    assert.deepEqual(first, list('/v2/cycle').find((cycle) => cycle.id === (first as RawCycle).id));
+  });
+  await check('an import cut short carries on, without rereading', async () => {
+    const { connection, records } = await begin();
+    whoop.state.pagesLeft = 6;
+    await assert.rejects(sync(config, connection, records, { now }), problem('rate-limited'));
+    assert.deepEqual(await records.counts(), { cycle: 90, recovery: 50, sleep: 0, workout: 0 });
+    whoop.state.pagesLeft = Infinity;
+    whoop.state.lastPages.length = 0;
+    await sync(config, connection, records, { now });
+    assert.equal(whoop.state.lastPages[0], 'a-50');
+    assert.deepEqual(await records.counts(), FULL);
+  });
+  await check('running out of time says so', async () => {
+    const { connection, records } = await begin();
+    assert.deepEqual(await sync(config, connection, records, { now, budgetMs: 0 }), { finished: false });
+  });
+  await check('a page token WHOOP has forgotten starts that kind over', async () => {
+    const { connection, records } = await begin();
+    whoop.state.pagesLeft = 2;
+    await assert.rejects(sync(config, connection, records, { now }), problem('rate-limited'));
+    whoop.state.pagesLeft = Infinity;
+    whoop.state.tokenEpoch = 'b';
+    await sync(config, connection, records, { now });
+    assert.deepEqual(await records.counts(), FULL);
+  });
+  await check('an update adds, corrects and removes, and running it again changes nothing', async () => {
+    const { connection, records } = await begin();
+    await sync(config, connection, records, { now });
+    const cycles = list('/v2/cycle');
+    (cycles[1] as any).step_count = 12345;
+    const gone = (cycles.splice(5, 1)[0] as any).id;
+    const sleeps = list('/v2/activity/sleep');
+    sleeps.push({ ...sleeps[0], id: 'nap', nap: true, start: '2026-12-30T22:00:00Z', end: '2026-12-30T22:30:00Z' });
+    list('/v2/recovery').splice(3, 1);
+    for (let run = 0; run < 2; run += 1) {
+      await sync(config, connection, records, { now });
+      assert.deepEqual(await records.counts(), { cycle: 89, recovery: 89, sleep: 91, workout: 30 });
+    }
+    const saved = (await records.between('cycle', new Date(0), now)) as RawCycle[];
+    assert.ok(saved.some((cycle) => cycle.step_count === 12345));
+    assert.ok(!saved.some((cycle) => cycle.id === gone));
+  });
+  await check('an update that breaks off removes nothing', async () => {
+    const { connection, records } = await begin();
+    await sync(config, connection, records, { now });
+    whoop.state.pagesLeft = 1; // the window needs two pages
+    await assert.rejects(sync(config, connection, records, { now }), problem('rate-limited'));
+    assert.deepEqual(await records.counts(), FULL);
+  });
+  await check('after months away, the gap is filled', async () => {
+    const { connection, records } = await begin();
+    const cycles = list('/v2/cycle');
+    const later = cycles.splice(0, 70);
+    await sync(config, connection, records, { now: new Date('2026-10-21T00:00:00Z') });
+    assert.equal((await records.counts()).cycle, 20);
+    cycles.push(...later);
+    await sync(config, connection, records, { now });
+    assert.equal((await records.counts()).cycle, 90);
+  });
+}
+
 await connectionCases('in memory', async () => memoryStore());
+await syncCases('in memory', async () => memoryRecords());
 
 const testDatabase = process.env.TEST_DATABASE_URL;
 if (testDatabase === undefined) {
@@ -210,13 +331,20 @@ if (testDatabase === undefined) {
   const stores: Array<{ end(): Promise<void> }> = [];
   await connectionCases('in Postgres', async () => {
     await admin.query('drop table if exists whoop_connection');
-    const store = postgresStore(testDatabase);
-    stores.push(store);
-    return store;
+    const pool = openPool(testDatabase);
+    stores.push(pool);
+    return postgresStore(pool);
+  });
+  await syncCases('in Postgres', async () => {
+    await admin.query('drop table if exists whoop_record, whoop_sync');
+    const pool = openPool(testDatabase);
+    stores.push(pool);
+    return postgresRecords(pool);
   });
   await check('two servers refreshing at once still make one refresh', async () => {
-    const [a, b] = [postgresStore(testDatabase), postgresStore(testDatabase)];
-    stores.push(a, b);
+    const pools = [openPool(testDatabase), openPool(testDatabase)] as const;
+    stores.push(...pools);
+    const [a, b] = [postgresStore(pools[0]), postgresStore(pools[1])];
     whoop = fakeWhoop(config);
     whoop.state.codes.set('code', REDIRECT);
     await connect(config, a, 'code', REDIRECT);
@@ -227,6 +355,117 @@ if (testDatabase === undefined) {
   });
   for (const store of stores) await store.end();
   await admin.end();
+}
+
+console.log('\nDays');
+{
+  const cycle = (id: number, start: string, end: string | null, more: Partial<RawCycle> = {}): RawCycle => ({
+    id,
+    start,
+    end,
+    timezone_offset: '-08:00',
+    score_state: 'SCORED',
+    score: { strain: 10, kilojoule: 4184, average_heart_rate: 70, max_heart_rate: 150 },
+    step_count: 1000,
+    ...more,
+  });
+  const HOUR = 3_600_000;
+  const night = (cycle_id: number, start: string, end: string, more: Partial<RawSleep> = {}): RawSleep => ({
+    id: `s${cycle_id}-${start}`,
+    cycle_id,
+    start,
+    end,
+    timezone_offset: '-08:00',
+    nap: false,
+    score_state: 'SCORED',
+    score: {
+      stage_summary: {
+        total_light_sleep_time_milli: 4 * HOUR,
+        total_slow_wave_sleep_time_milli: HOUR,
+        total_rem_sleep_time_milli: 2 * HOUR,
+      },
+      sleep_performance_percentage: 80,
+    },
+    ...more,
+  });
+  const days = (input: Partial<Parameters<typeof toDays>[0]>) =>
+    toDays({ cycles: [], recoveries: [], sleeps: [], workouts: [], ...input });
+
+  await check('a cycle that began at 11 pm Monday is Tuesday', () => {
+    const cycles = [cycle(1, '2026-12-01T07:00:00Z', '2026-12-02T07:00:00Z')];
+    const sleeps = [night(1, '2026-12-01T07:00:00Z', '2026-12-01T15:00:00Z')];
+    assert.equal(days({ cycles, sleeps })[0]?.date, '2026-12-01');
+    assert.equal(days({ cycles })[0]?.date, '2026-12-01', 'and without a sleep too');
+  });
+  await check('going to bed after midnight is still the day you wake', () => {
+    const cycles = [cycle(1, '2026-12-01T10:00:00Z', null)];
+    const sleeps = [night(1, '2026-12-01T10:00:00Z', '2026-12-01T18:00:00Z')];
+    assert.equal(days({ cycles, sleeps })[0]?.date, '2026-12-01');
+    assert.equal(days({ cycles })[0]?.date, '2026-12-01');
+  });
+  await check('a night on a plane uses the offset it woke in', () => {
+    const cycles = [cycle(1, '2026-12-01T10:00:00Z', null)];
+    const sleeps = [night(1, '2026-12-01T10:00:00Z', '2026-12-01T18:00:00Z', { timezone_offset: '+09:00' })];
+    assert.equal(days({ cycles, sleeps })[0]?.date, '2026-12-02');
+  });
+  await check('a nap is counted, and never taken for the night', () => {
+    const cycles = [cycle(1, '2026-12-01T07:00:00Z', null)];
+    const sleeps = [
+      night(1, '2026-12-01T07:00:00Z', '2026-12-01T09:00:00Z'),
+      night(1, '2026-12-01T20:00:00Z', '2026-12-02T02:00:00Z', { nap: true }),
+    ];
+    const [day] = days({ cycles, sleeps });
+    assert.equal(day?.naps, 1);
+    assert.equal(day?.date, '2026-12-01');
+    assert.equal(day?.asleepMs, 7 * HOUR);
+  });
+  await check('a workout belongs to the cycle it started in', () => {
+    const cycles = [
+      cycle(1, '2026-12-01T07:00:00Z', '2026-12-02T07:00:00Z'),
+      cycle(2, '2026-12-02T07:00:00Z', null),
+    ];
+    const workout = { id: 'w', start: '2026-12-02T06:30:00Z', end: '2026-12-02T07:30:00Z', timezone_offset: '-08:00' };
+    const result = days({ cycles, workouts: [{ ...workout, sport_name: 'running' }] });
+    assert.deepEqual(result.map((day) => day.workouts), [['running'], []]);
+    assert.deepEqual(result.map((day) => day.partial), [false, true]);
+  });
+  await check('two cycles on one day add steps and keep the better night', () => {
+    const cycles = [
+      cycle(1, '2026-12-01T09:00:00Z', '2026-12-01T15:00:00Z', { step_count: 300 }),
+      cycle(2, '2026-12-01T15:00:00Z', '2026-12-02T07:00:00Z', {
+        step_count: 700,
+        score: { strain: 14, kilojoule: 4184, average_heart_rate: 70, max_heart_rate: 150 },
+      }),
+    ];
+    const short = { stage_summary: { total_light_sleep_time_milli: HOUR, total_slow_wave_sleep_time_milli: 0, total_rem_sleep_time_milli: 0 } };
+    const sleeps = [
+      night(1, '2026-12-01T09:00:00Z', '2026-12-01T14:00:00Z'),
+      night(2, '2026-12-01T17:00:00Z', '2026-12-01T18:00:00Z', { score: short }),
+    ];
+    const score = { user_calibrating: false, resting_heart_rate: 50, hrv_rmssd_milli: 40 };
+    const recoveries = [
+      { cycle_id: 1, score_state: 'SCORED', score: { ...score, recovery_score: 71 } },
+      { cycle_id: 2, score_state: 'SCORED', score: { ...score, recovery_score: 22 } },
+    ];
+    const result = days({ cycles, sleeps, recoveries });
+    assert.equal(result.length, 1);
+    const [day] = result;
+    assert.deepEqual([day?.steps, day?.kcal, day?.strain, day?.recovery], [1000, 2000, 14, 71]);
+  });
+  await check('missing, pending and unscorable stay empty, and zero stays zero', () => {
+    const cycles = [
+      cycle(1, '2026-12-01T10:00:00Z', '2026-12-02T10:00:00Z', { step_count: null, score_state: 'PENDING_SCORE' }),
+      cycle(2, '2026-12-02T10:00:00Z', null, { step_count: 0, score_state: 'UNSCORABLE', score: null }),
+    ];
+    const [one, two] = days({ cycles });
+    assert.deepEqual([one?.steps, one?.strain, one?.kcal, one?.recovery, one?.asleepMs], [null, null, null, null, null]);
+    assert.equal(two?.steps, 0);
+  });
+  await check('dates move across a leap day and a clock change', () => {
+    assert.equal(addDays('2028-02-28', 1), '2028-02-29');
+    assert.equal(addDays('2026-03-08', 1), '2026-03-09');
+    assert.equal(addDays('2026-01-01', -1), '2025-12-31');
+  });
 }
 
 console.log('\nStep history');
@@ -257,7 +496,7 @@ await check('every page is read, and a stop says where to go on', async () => {
   assert.equal(total(all), 60);
   assert.equal(all.firstWithSteps, '2026-11-20');
   assert.equal(all.continueBefore, null);
-  assert.deepEqual(whoop.state.lastPages, [null, '25', '50']);
+  assert.deepEqual(whoop.state.lastPages, [null, 'a-25', 'a-50']);
 
   const part = await stepHistory(config, store, { maxPages: 1 });
   assert.equal(total(part), 25);

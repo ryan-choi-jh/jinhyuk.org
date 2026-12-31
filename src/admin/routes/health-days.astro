@@ -1,0 +1,130 @@
+---
+/**
+ * GET /admin/health/days. Two weeks of saved days as a plain table, for
+ * checking against the WHOOP app before anything is drawn from them.
+ */
+export const prerender = false;
+
+import AdminLayout from '../AdminLayout.astro';
+import { ownerOf } from '../server/gate.ts';
+import { HEALTH_PATH, whoopConfig } from '../whoop/config.ts';
+import { addDays, localDate, toDays } from '../whoop/days.ts';
+import type { HealthDay, RawCycle, RawRecovery, RawSleep, RawWorkout } from '../whoop/days.ts';
+import { storesFor } from '../whoop/store.ts';
+
+const owner = ownerOf(Astro.locals);
+const SHOWN = 14;
+
+const asked = Astro.url.searchParams.get('to') ?? '';
+const valid = /^\d{4}-\d{2}-\d{2}$/.test(asked) && !Number.isNaN(Date.parse(asked));
+
+let days: HealthDay[] = [];
+let last = valid ? new Date(Date.parse(asked)).toISOString().slice(0, 10) : '';
+let problem: string | null = null;
+const settings = whoopConfig();
+if ('config' in settings) {
+  try {
+    const { records } = storesFor(settings.config.databaseUrl);
+    if (last === '') {
+      // Today where the owner is, which the newest cycle knows and the server does not.
+      const now = new Date();
+      const recent = (await records.between('cycle', new Date(now.getTime() - 7 * 86_400_000), now)) as RawCycle[];
+      last = localDate(now.toISOString(), recent.at(-1)?.timezone_offset ?? 'Z');
+    }
+    // Wider than what is shown, because a day's cycle can begin the day before.
+    const from = new Date(`${addDays(last, -SHOWN - 2)}T00:00:00Z`);
+    const to = new Date(`${addDays(last, 3)}T00:00:00Z`);
+    const cycles = (await records.between('cycle', from, to)) as RawCycle[];
+    const [recoveries, sleeps, workouts] = await Promise.all([
+      records.recoveriesFor(cycles.map(({ id }) => id)),
+      records.between('sleep', from, to),
+      records.between('workout', from, to),
+    ]);
+    days = toDays({
+      cycles,
+      recoveries: recoveries as RawRecovery[],
+      sleeps: sleeps as RawSleep[],
+      workouts: workouts as RawWorkout[],
+    });
+  } catch {
+    problem = 'The database could not be reached. Try again in a minute.';
+    console.error('Health days: the database could not be read');
+  }
+} else {
+  problem = 'WHOOP is not set up yet.';
+}
+
+const byDate = new Map(days.map((day) => [day.date, day]));
+const rows =
+  problem === null
+    ? Array.from({ length: SHOWN }, (_, index) => {
+        const date = addDays(last, -index);
+        return { date, day: byDate.get(date) };
+      })
+    : [];
+
+const none = '–';
+const whole = (value: number | null | undefined, unit = '') =>
+  value == null ? none : `${Math.round(value).toLocaleString('en-US')}${unit}`;
+const hours = (ms: number | null | undefined) => {
+  if (ms == null) return none;
+  const minutes = Math.round(ms / 60_000);
+  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
+};
+const weekday = (date: string) =>
+  new Date(`${date}T00:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+---
+
+<AdminLayout title="Saved days" owner={owner}>
+  <h1>Saved days</h1>
+  {
+    problem !== null ? (
+      <p>{problem}</p>
+    ) : (
+      <>
+        <p>A day is the date you woke up. A dash means WHOOP has nothing for it.</p>
+        <div class="admin-scroll" tabindex="0" role="region" aria-label="Saved days">
+          <table class="admin-table admin-table-wide">
+            <thead>
+              <tr>
+                <th scope="col">Day</th>
+                <th scope="col">Steps</th>
+                <th scope="col">Recovery</th>
+                <th scope="col">HRV</th>
+                <th scope="col">Resting HR</th>
+                <th scope="col">Asleep</th>
+                <th scope="col">Sleep</th>
+                <th scope="col">Strain</th>
+                <th scope="col">kcal</th>
+                <th scope="col">Naps</th>
+                <th scope="col">Workouts</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ date, day }) => (
+                <tr>
+                  <th scope="row">
+                    {weekday(date)} {date}
+                    {day?.partial && ' (so far)'}
+                  </th>
+                  <td>{whole(day?.steps)}</td>
+                  <td>{whole(day?.recovery, '%')}</td>
+                  <td>{whole(day?.hrvMs)}</td>
+                  <td>{whole(day?.restingHr)}</td>
+                  <td>{hours(day?.asleepMs)}</td>
+                  <td>{whole(day?.sleepPerformance, '%')}</td>
+                  <td>{day?.strain == null ? none : day.strain.toFixed(1)}</td>
+                  <td>{whole(day?.kcal)}</td>
+                  <td>{day?.naps || none}</td>
+                  <td>{day?.workouts.join(', ') || none}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p><a href={`/admin/health/days?to=${addDays(last, -SHOWN)}`}>Earlier days</a></p>
+      </>
+    )
+  }
+  <p><a href={HEALTH_PATH}>Back to Health</a></p>
+</AdminLayout>

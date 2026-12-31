@@ -5,7 +5,7 @@ import type { APIRoute } from 'astro';
 import { ownerOf } from '../server/gate.ts';
 import { disconnect } from '../whoop/client.ts';
 import { HEALTH_PATH, whoopConfig } from '../whoop/config.ts';
-import { storeFor } from '../whoop/store.ts';
+import { storesFor } from '../whoop/store.ts';
 
 export const prerender = false;
 
@@ -15,7 +15,7 @@ export const POST: APIRoute = async ({ locals }) => {
   const settings = whoopConfig();
   if ('config' in settings) {
     try {
-      const revoked = await disconnect(settings.config, storeFor(settings.config.databaseUrl));
+      const revoked = await disconnect(settings.config, storesFor(settings.config.databaseUrl).connection);
       outcome = revoked ? 'disconnected' : 'forgotten';
     } catch {
       console.error('WHOOP disconnect failed: database');
