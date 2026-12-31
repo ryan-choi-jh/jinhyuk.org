@@ -6,6 +6,7 @@
  * - An average is over the days that have the metric, and says how many.
  * - Steps, strain and energy grow all day, so a day still running is left out.
  *   Last night's sleep and recovery are final by morning, so today counts.
+ * - A period is compared only when at least half of the one before is there.
  * - A period still running is compared with the same number of days of the one
  *   before, not with all of it.
  */
@@ -13,7 +14,7 @@
 import { addDays } from './days.ts';
 import type { HealthDay } from './days.ts';
 import { daysBetween } from './period.ts';
-import type { Period } from './period.ts';
+import type { Period, Slot } from './period.ts';
 
 export const hoursMinutes = (ms: number) => {
   const minutes = Math.round(Math.abs(ms) / 60_000);
@@ -36,6 +37,7 @@ export type Metric = {
 
 const percentChange = (change: number, before: number) =>
   before === 0 ? whole(change) : `${Math.round((change / before) * 100)}%`;
+const points = (change: number) => `${Math.round(change)} ${Math.round(change) === 1 ? 'pt' : 'pts'}`;
 const unit = (name: string, digits = 0) => ({
   show: (value: number) => `${value.toFixed(digits)}${name}`,
   showChange: (change: number) => `${change.toFixed(digits)}${name}`,
@@ -48,7 +50,7 @@ export const METRICS = {
     label: 'Recovery',
     value: (d) => d.recovery,
     show: (value) => `${Math.round(value)}%`,
-    showChange: (change) => `${Math.round(change)} pts`,
+    showChange: points,
     calibrated: true,
   },
   asleep: { key: 'asleep', label: 'Asleep', value: (d) => d.asleepMs, show: hoursMinutes, showChange: hoursMinutes },
@@ -66,7 +68,7 @@ export const METRICS = {
     label: 'Sleep performance',
     value: (d) => d.sleepPerformance,
     show: (value) => `${Math.round(value)}%`,
-    showChange: (change) => `${Math.round(change)} pts`,
+    showChange: points,
   },
   kcal: { key: 'kcal', label: 'Energy', value: (d) => d.kcal, show: (v) => `${whole(v)} kcal`, showChange: percentChange, runs: true },
   respiratoryRate: {
@@ -134,20 +136,75 @@ export function figure(metric: Metric, period: Period, days: readonly HealthDay[
   const through = period.to < settled ? period.to : settled;
   const now = average(metric, days, period.from, through);
   if (now.value === null) return { value: null, coverage: null, change: null, soFar: false };
-  const before = average(metric, days, period.against.from, addDays(period.against.from, now.of - 1));
+  // Months differ in length, so the same day count may not exist in the last one.
+  const sameDays = addDays(period.against.from, now.of - 1);
+  const isWhole = through === period.to || sameDays > period.against.to;
+  const before = average(metric, days, period.against.from, isWhole ? period.against.to : sameDays);
+  const isFair = before.days * 2 >= before.of;
   return {
     value: metric.show(now.value),
     coverage: `${now.days} of ${now.of} ${now.of === 1 ? 'day' : 'days'}`,
-    change: compare(metric, now.value, before.value),
+    change: isFair ? compare(metric, now.value, before.value) : null,
     soFar: false,
   };
 }
 
 /** The sentence above the figures, so each one need not repeat it. */
-export function basis(period: Period, today: string): string {
+export function basis(period: Period, today: string, isCompared = true): string {
   if (period.view === 'day') return `Compared with the ${period.against.name}.`;
-  const same = period.to >= today ? 'the same days ' : '';
+  if (!isCompared) return `Daily averages. Not enough is saved from ${period.against.name} to compare.`;
+  const same = period.to >= today ? 'the same days of ' : '';
   return `Daily averages, compared with ${same}${period.against.name}.`;
+}
+
+const part = (value: Metric['value']): Metric => ({ ...METRICS.asleep, value });
+const CHARTED = {
+  steps: METRICS.steps,
+  strain: METRICS.strain,
+  recovery: METRICS.recovery,
+  hrvMs: METRICS.hrv,
+  asleepMs: METRICS.asleep,
+  deepMs: part((day) => day.deepMs),
+  remMs: part((day) => day.remMs),
+  lightMs: part((day) => day.lightMs),
+  neededMs: part((day) => day.neededMs),
+} satisfies Record<string, Metric>;
+
+export type Bucket = Record<keyof typeof CHARTED, number | null> & {
+  /** Days in each band. Null for a single day, where the band is the news. */
+  bands: Record<'green' | 'yellow' | 'red', number> | null;
+  /** The sport of each workout. */
+  workouts: string[];
+  calibrating: boolean;
+  /** Not over yet: a day's steps and strain, or all of a longer stretch. */
+  runningDay: boolean;
+  running: boolean;
+};
+
+/** What a chart draws for one slot: the day itself, or the average of its days. */
+export function bucketOf(slot: Slot, days: readonly HealthDay[], today: string): Bucket {
+  const inside = days.filter(({ date }) => date >= slot.from && date <= slot.to);
+  const workouts = inside.flatMap((day) => day.workouts.map(({ sport }) => sport));
+  const isDay = slot.opens === 'day';
+  const only = isDay ? inside[0] : undefined;
+  const value = (metric: Metric) =>
+    isDay ? (only ? metric.value(only) : null) : average(metric, inside, slot.from, slot.to).value;
+  const values = Object.fromEntries(
+    Object.entries(CHARTED).map(([name, metric]) => [name, value(metric)]),
+  ) as Record<keyof typeof CHARTED, number | null>;
+
+  const bands = { green: 0, yellow: 0, red: 0 };
+  for (const { recovery, calibrating } of inside) {
+    if (recovery !== null && !calibrating) bands[recoveryBand(recovery)] += 1;
+  }
+  return {
+    ...values,
+    bands: isDay ? null : bands,
+    workouts,
+    calibrating: only?.calibrating ?? false,
+    runningDay: only?.partial ?? false,
+    running: !isDay && slot.from <= today && slot.to >= today,
+  };
 }
 
 /** WHOOP's own bands. */

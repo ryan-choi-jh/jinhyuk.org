@@ -308,12 +308,25 @@ if (process.env.TEST_DATABASE_URL === undefined) {
     assert.deepEqual(await chosen('chart-grid=line; chart-wide=junk'), ['chart-wide:bar', 'chart-grid:line']);
     assert.ok(week.indexOf('Steps and strain') < week.indexOf('Recovery Green'));
 
+    // Sixteen saved days, so a longer view has real numbers and many gaps.
+    for (const [view, title] of [
+      ['2weeks', 'Dec 21, 2026 – Jan 3, 2027'],
+      ['month', 'December 2026'],
+      ['quarter', 'Q4 2026'],
+      ['half', 'July – December 2026'],
+      ['year', '2026 Daily averages'],
+    ]) {
+      const text = await read(`/admin/health?view=${view}&date=2026-12-23`);
+      assert.ok(text.includes(title), `missing: ${title}`);
+      assert.match(text, /Asleep 7h 30m/, view);
+    }
+
     const day = await read('/admin/health?view=day&date=2026-12-27');
     for (const words of ['Sunday, December 27, 2026', 'Steps 5,003', 'Deep 1h 30m 20%', 'running 17:00']) {
       assert.ok(day.includes(words), `missing: ${words}`);
     }
     assert.match(day, /60% Yellow/);
-    for (const odd of ['?view=year', '?date=2026-02-30', '?view=day&date=9999-01-01', '?date=2020-01-01', '?date=%00']) {
+    for (const odd of ['?view=decade', '?date=2026-02-30', '?view=day&date=9999-01-01', '?date=2020-01-01', '?date=%00']) {
       assert.match(await read(`/admin/health${odd}`), /Steps/, odd);
     }
     // Just imported, so opening it must not start another update.

@@ -7,7 +7,7 @@
 
 import { addDays } from './days.ts';
 
-export const VIEWS = ['day', 'week'] as const;
+export const VIEWS = ['day', 'week', '2weeks', 'month', 'quarter', 'half', 'year'] as const;
 export type View = (typeof VIEWS)[number];
 
 export type Period = {
@@ -53,6 +53,58 @@ export function monday(date: string): string {
   return addDays(date, -((day + 6) % 7));
 }
 
+/** Two-week periods are counted from this Monday, in both directions. */
+const TWO_WEEKS_FROM = '2026-01-05';
+
+/** The first of a month, `months` after the one `date` is in. */
+function firstOf(date: string, months = 0): string {
+  const [year, month] = date.split('-').map(Number) as [number, number];
+  return new Date(Date.UTC(year, month - 1 + months, 1)).toISOString().slice(0, 10);
+}
+
+/** How many months each calendar view covers. */
+const MONTHS = { month: 1, quarter: 3, half: 6, year: 12 } as const;
+
+const NAMES: Record<Exclude<View, 'day'>, string> = {
+  week: 'the week before',
+  '2weeks': 'the two weeks before',
+  month: 'the month before',
+  quarter: 'the quarter before',
+  half: 'the half-year before',
+  year: 'the year before',
+};
+
+/** Where the period holding `date` starts, and where the ones either side do. */
+function starts(view: Exclude<View, 'day'>, date: string): { from: string; previous: string; next: string } {
+  if (view === 'week' || view === '2weeks') {
+    const length = view === 'week' ? 7 : 14;
+    const anchor = view === 'week' ? monday(date) : TWO_WEEKS_FROM;
+    const from = addDays(anchor, Math.floor(daysBetween(anchor, date) / length) * length);
+    return { from, previous: addDays(from, -length), next: addDays(from, length) };
+  }
+  const length = MONTHS[view];
+  const from = firstOf(date, -((Number(date.slice(5, 7)) - 1) % length));
+  return { from, previous: firstOf(from, -length), next: firstOf(from, length) };
+}
+
+function titleOf(view: View, from: string, to: string): string {
+  const year = from.slice(0, 4);
+  switch (view) {
+    case 'day':
+      return longDate(from);
+    case 'month':
+      return format(from, { month: 'long', year: 'numeric' });
+    case 'quarter':
+      return `Q${Math.ceil(Number(to.slice(5, 7)) / 3)} ${year}`;
+    case 'half':
+      return `${format(from, { month: 'long' })} – ${format(to, { month: 'long' })} ${year}`;
+    case 'year':
+      return year;
+    default:
+      return range(from, to);
+  }
+}
+
 /** The period of this kind that holds `date`. A date after today means today. */
 export function periodOf(view: View, asked: string, today: string): Period {
   const date = asked > today ? today : asked;
@@ -61,21 +113,70 @@ export function periodOf(view: View, asked: string, today: string): Period {
       view,
       from: date,
       to: date,
-      title: longDate(date),
+      title: titleOf(view, date, date),
       against: { from: addDays(date, -30), to: addDays(date, -1), name: 'average of the 30 days before' },
       previous: addDays(date, -1),
       next: date < today ? addDays(date, 1) : null,
     };
   }
-  const from = monday(date);
-  const to = addDays(from, 6);
+  const { from, previous, next } = starts(view, date);
+  const to = addDays(next, -1);
   return {
     view,
     from,
     to,
-    title: range(from, to),
-    against: { from: addDays(from, -7), to: addDays(from, -1), name: 'the week before' },
-    previous: addDays(from, -7),
-    next: to < today ? addDays(from, 7) : null,
+    title: titleOf(view, from, to),
+    against: { from: previous, to: addDays(from, -1), name: NAMES[view] },
+    previous,
+    next: to < today ? next : null,
   };
+}
+
+export type Slot = {
+  from: string;
+  to: string;
+  title: string;
+  /** Under the chart. Empty where there is no room for one. */
+  label: string;
+  /** The same for a narrow screen. */
+  short: string;
+  /** What opening it shows. */
+  opens: View;
+};
+
+/** What one bar of a chart covers: a day, a week or a month. */
+export const slotSize = (view: View) =>
+  view === 'year' ? 'month' : view === 'quarter' || view === 'half' ? 'week' : 'day';
+
+/** The period cut into its bars. Weeks are clipped to it, so none counts a day outside. */
+export function slotsOf(period: Period): Slot[] {
+  const size = slotSize(period.view);
+  const slots: Slot[] = [];
+  for (let from = period.from; from <= period.to; ) {
+    const next = size === 'day' ? addDays(from, 1) : size === 'week' ? addDays(monday(from), 7) : firstOf(from, 1);
+    const to = next > period.to ? period.to : addDays(next, -1);
+    const monthName = format(from, { month: 'short' });
+    const isNewMonth = slots.length === 0 || slots.at(-1)?.from.slice(0, 7) !== from.slice(0, 7);
+    let label = weekday(from);
+    let short = label;
+    if (period.view === '2weeks') short = label.slice(0, 1);
+    if (period.view === 'month') short = label = slots.length % 7 === 0 ? String(slots.length + 1) : '';
+    if (size === 'week') short = label = isNewMonth ? monthName : '';
+    if (size === 'month') [label, short] = [monthName, monthName.slice(0, 1)];
+    slots.push({
+      from,
+      to,
+      title:
+        size === 'month'
+          ? titleOf('month', from, to)
+          : from === to
+            ? shortDate(from)
+            : range(from, to),
+      label,
+      short,
+      opens: size,
+    });
+    from = next;
+  }
+  return slots;
 }

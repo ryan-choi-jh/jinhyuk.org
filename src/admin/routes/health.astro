@@ -16,22 +16,30 @@ import chartStyleScript from '../chart-style.js?url&no-inline';
 import refreshScript from '../refresh.js?url&no-inline';
 import { ownerOf } from '../server/gate.ts';
 import { CONNECTION_PATH, HEALTH_PATH, whoopConfig } from '../whoop/config.ts';
-import { addDays } from '../whoop/days.ts';
 import type { HealthDay } from '../whoop/days.ts';
 import { loadDays, ownersToday } from '../whoop/load.ts';
-import { VIEWS, isDate, periodOf, shortDate, weekday } from '../whoop/period.ts';
+import { VIEWS, isDate, periodOf, slotSize, slotsOf } from '../whoop/period.ts';
 import type { View } from '../whoop/period.ts';
 import { KINDS } from '../whoop/records.ts';
 import type { Kind, SyncState } from '../whoop/records.ts';
 import { isStale, syncedAgo } from '../whoop/status.ts';
 import { storesFor } from '../whoop/store.ts';
 import type { Connection } from '../whoop/store.ts';
-import { METRICS, basis, figure, hoursMinutes, recoveryBand, ticks } from '../whoop/summary.ts';
+import { METRICS, basis, bucketOf, figure, hoursMinutes, recoveryBand, ticks } from '../whoop/summary.ts';
 
 const owner = ownerOf(Astro.locals);
 const query = Astro.url.searchParams;
 const view: View = VIEWS.find((name) => name === query.get('view')) ?? 'week';
-const NAMES: Record<View, string> = { day: 'Day', week: 'Week' };
+/** In full, and for a phone. */
+const NAMES: Record<View, [string, string]> = {
+  day: ['Day', 'D'],
+  week: ['Week', 'W'],
+  '2weeks': ['2 weeks', '2W'],
+  month: ['Month', 'M'],
+  quarter: ['Quarter', 'Q'],
+  half: ['6 months', '6M'],
+  year: ['Year', 'Y'],
+};
 
 let connection: Connection | null = null;
 let states: Partial<Record<Kind, SyncState>> = {};
@@ -81,113 +89,126 @@ const MORE = [
   'kcal',
 ] as const;
 
-const byDate = new Map(days.map((day) => [day.date, day]));
-const only = view === 'day' ? byDate.get(date) : undefined;
-const inWeek =
-  period !== null && view === 'week'
-    ? Array.from({ length: 7 }, (_, index) => {
-        const on = addDays(period.from, index);
-        return { on, day: byDate.get(on) };
-      })
-    : [];
+const only = view === 'day' ? days.find((day) => day.date === date) : undefined;
+const size = slotSize(view);
+const slots =
+  period === null || view === 'day'
+    ? []
+    : slotsOf(period).map((slot) => ({
+        slot,
+        now: bucketOf(slot, days, today),
+        href: slot.from > today ? null : link(slot.opens, slot.from),
+      }));
+type Now = (typeof slots)[number]['now'];
+const isCompared = view === 'day' || TILES.some((name) => show(name).change !== null);
 
 const BANDS = { green: 'Green', yellow: 'Yellow', red: 'Red' };
 const column = (
-  on: string,
+  at: number,
   hasData: boolean,
-  rest: Pick<Column, 'bars' | 'points' | 'text'> & Partial<Column>,
-): Column => ({
-  date: shortDate(on),
-  label: weekday(on),
-  href: on > today ? null : link('day', on),
-  ...(hasData ? rest : { bars: [], points: [], text: [on > today ? 'Not yet' : 'No data'] }),
-});
+  { text, ...rest }: Pick<Column, 'bars' | 'points' | 'text'> & Partial<Column>,
+): Column => {
+  const { slot, now, href } = slots[at] as (typeof slots)[number];
+  return {
+    date: slot.title,
+    label: slot.label,
+    short: slot.short,
+    href,
+    ...(hasData
+      ? { soFar: now.running, ...rest, text: [...text, ...(now.running ? ['So far'] : [])] }
+      : { bars: [], points: [], text: [slot.from > today ? 'Not yet' : 'No data'] }),
+  };
+};
 
 const STEPS = 'var(--chart-steps)';
 const STRAIN = 'var(--chart-strain)';
 const SLEEP = 'var(--sleep-rem)';
-const stepsText = (day?: HealthDay) => (day?.steps == null ? 'No steps' : `${METRICS.steps.show(day.steps)} steps`);
-const strainText = (day?: HealthDay) => (day?.strain == null ? 'No strain' : `${METRICS.strain.show(day.strain)} strain`);
-const soFarText = (day?: HealthDay) => (day?.partial ? ['So far today'] : []);
+const stepsText = (now: Now) => (now.steps == null ? 'No steps' : `${METRICS.steps.show(now.steps)} steps`);
+const strainText = (now: Now) => (now.strain == null ? 'No strain' : `${METRICS.strain.show(now.strain)} strain`);
+const soFarText = (now: Now) => (now.runningDay ? ['So far today'] : []);
+const workoutText = ({ workouts }: Now) =>
+  size === 'day' ? workouts : [`${workouts.length} ${workouts.length === 1 ? 'workout' : 'workouts'}`];
+const bandText = ({ green, yellow, red }: NonNullable<Now['bands']>) =>
+  `${green} green, ${yellow} yellow, ${red} red`;
 const bar = (value: number | null | undefined, color: string, right = false) => ({
   parts: value == null ? [] : [{ value, color }],
   right,
 });
 
-const both = inWeek.map(({ on, day }) =>
-  column(on, day?.steps != null || day?.strain != null, {
-    bars: [bar(day?.steps, STEPS), bar(day?.strain, STRAIN, true)],
+const both = slots.map(({ now }, at) =>
+  column(at, now.steps != null || now.strain != null, {
+    bars: [bar(now.steps, STEPS), bar(now.strain, STRAIN, true)],
     points: [
-      { value: day?.steps ?? null, color: STEPS },
-      { value: day?.strain ?? null, color: STRAIN },
+      { value: now.steps ?? null, color: STEPS },
+      { value: now.strain ?? null, color: STRAIN },
     ],
-    text: [stepsText(day), strainText(day), ...soFarText(day)],
-    soFar: day?.partial,
+    text: [stepsText(now), strainText(now), ...soFarText(now)],
+    soFar: now.running || now.runningDay,
   }),
 );
-const steps = inWeek.map(({ on, day }) =>
-  column(on, day?.steps != null, {
-    bars: [bar(day?.steps, STEPS)],
-    points: [{ value: day?.steps ?? null, color: STEPS }],
-    text: [stepsText(day), ...soFarText(day)],
-    soFar: day?.partial,
+const steps = slots.map(({ now }, at) =>
+  column(at, now.steps != null, {
+    bars: [bar(now.steps, STEPS)],
+    points: [{ value: now.steps ?? null, color: STEPS }],
+    text: [stepsText(now), ...soFarText(now)],
+    soFar: now.running || now.runningDay,
   }),
 );
-const recovery = inWeek.map(({ on, day }) => {
-  const band = recoveryBand(day?.recovery ?? 0);
+const recovery = slots.map(({ now }, at) => {
+  const band = recoveryBand(now.recovery ?? 0);
   const color = `var(--recovery-${band})`;
-  return column(on, day?.recovery != null, {
-    bars: [bar(day?.recovery, color)],
-    points: [{ value: day?.recovery ?? null, color }],
+  return column(at, now.recovery != null, {
+    bars: [bar(now.recovery, color)],
+    points: [{ value: now.recovery ?? null, color }],
     text: [
-      `${METRICS.recovery.show(day?.recovery ?? 0)} recovery`,
-      day?.calibrating ? 'WHOOP was calibrating' : BANDS[band],
-      ...(day?.hrvMs == null ? [] : [`HRV ${METRICS.hrv.show(day.hrvMs)}`]),
+      `${METRICS.recovery.show(now.recovery ?? 0)} recovery`,
+      now.calibrating ? 'WHOOP was calibrating' : now.bands ? bandText(now.bands) : BANDS[band],
+      ...(now.hrvMs == null ? [] : [`HRV ${METRICS.hrv.show(now.hrvMs)}`]),
     ],
   });
 });
-const sleep = inWeek.map(({ on, day }) =>
-  column(on, day?.asleepMs != null, {
+const sleep = slots.map(({ now }, at) =>
+  column(at, now.asleepMs != null, {
     bars: [
       {
         parts: [
-          { value: day?.deepMs ?? 0, color: 'var(--sleep-deep)' },
-          { value: day?.remMs ?? 0, color: 'var(--sleep-rem)' },
-          { value: day?.lightMs ?? 0, color: 'var(--sleep-light)' },
+          { value: now.deepMs ?? 0, color: 'var(--sleep-deep)' },
+          { value: now.remMs ?? 0, color: 'var(--sleep-rem)' },
+          { value: now.lightMs ?? 0, color: 'var(--sleep-light)' },
         ],
       },
     ],
     points: [
-      { value: day?.asleepMs ?? null, color: SLEEP },
-      { value: day?.neededMs ?? null, color: 'var(--ink)' },
+      { value: now.asleepMs ?? null, color: SLEEP },
+      { value: now.neededMs ?? null, color: 'var(--ink)' },
     ],
-    mark: day?.neededMs,
+    mark: now.neededMs,
     text: [
-      `${hoursMinutes(day?.asleepMs ?? 0)} asleep`,
-      `Deep ${hoursMinutes(day?.deepMs ?? 0)}`,
-      `REM ${hoursMinutes(day?.remMs ?? 0)}`,
-      `Light ${hoursMinutes(day?.lightMs ?? 0)}`,
-      ...(day?.neededMs == null ? [] : [`Needed ${hoursMinutes(day.neededMs)}`]),
+      `${hoursMinutes(now.asleepMs ?? 0)} asleep`,
+      `Deep ${hoursMinutes(now.deepMs ?? 0)}`,
+      `REM ${hoursMinutes(now.remMs ?? 0)}`,
+      `Light ${hoursMinutes(now.lightMs ?? 0)}`,
+      ...(now.neededMs == null ? [] : [`Needed ${hoursMinutes(now.neededMs)}`]),
     ],
   }),
 );
-const strain = inWeek.map(({ on, day }) =>
-  column(on, day?.strain != null, {
-    bars: [bar(day?.strain, STRAIN)],
-    points: [{ value: day?.strain ?? null, color: STRAIN }],
-    text: [strainText(day), ...soFarText(day), ...(day?.workouts.map(({ sport }) => sport) ?? [])],
-    soFar: day?.partial,
+const strain = slots.map(({ now }, at) =>
+  column(at, now.strain != null, {
+    bars: [bar(now.strain, STRAIN)],
+    points: [{ value: now.strain ?? null, color: STRAIN }],
+    text: [strainText(now), ...soFarText(now), ...workoutText(now)],
+    soFar: now.running || now.runningDay,
   }),
 );
 const HOUR = 3_600_000;
 const STEP_SIZES = [500, 1000, 2000, 3000, 4000, 5000, 10_000, 25_000];
-const mostSteps = Math.max(0, ...inWeek.map(({ day }) => day?.steps ?? 0));
+const mostSteps = Math.max(0, ...slots.map(({ now }) => now.steps ?? 0));
 const stepTicks = ticks(mostSteps, STEP_SIZES);
 const STRAIN_TICKS = [0, 7, 14, 21];
 // As many gaps as strain has, so both axes sit on the same lines.
 const bothTicks = ticks(mostSteps, STEP_SIZES, STRAIN_TICKS.length - 1);
 const sleepTicks = ticks(
-  Math.max(0, ...inWeek.map(({ day }) => Math.max(day?.asleepMs ?? 0, day?.neededMs ?? 0))),
+  Math.max(0, ...slots.map(({ now }) => Math.max(now.asleepMs ?? 0, now.neededMs ?? 0))),
   [2 * HOUR, 3 * HOUR, 4 * HOUR, 6 * HOUR],
 );
 const compact = (value: number) => (value >= 1000 ? `${value / 1000}K` : String(value));
@@ -201,7 +222,7 @@ const none = '–';
 
 <AdminLayout title="Health" owner={owner}>
   {shouldRefresh && <script is:inline defer slot="head" src={refreshScript}></script>}
-  {view === 'week' && <script is:inline defer slot="head" src={chartStyleScript}></script>}
+  {view !== 'day' && <script is:inline defer slot="head" src={chartStyleScript}></script>}
   <header class="dash-head">
     <h1>Health</h1>
     {
@@ -237,20 +258,25 @@ const none = '–';
         <nav class="dash-nav" aria-label="Period">
           <ul>
             {VIEWS.map((name) => (
-              <li><a href={link(name, date)} aria-current={name === view ? 'page' : undefined}>{NAMES[name]}</a></li>
+              <li>
+                <a href={link(name, date)} aria-current={name === view ? 'page' : undefined} aria-label={NAMES[name][0]}>
+                  <span class="wide-only">{NAMES[name][0]}</span>
+                  <span class="narrow-only">{NAMES[name][1]}</span>
+                </a>
+              </li>
             ))}
           </ul>
           <div>
-            <a class="dash-arrow" href={link(view, period.previous)} aria-label={`Previous ${view}`}>‹</a>
+            <a class="dash-arrow" href={link(view, period.previous)} aria-label="Previous">‹</a>
             {period.next === null
               ? <span class="dash-arrow" aria-hidden="true">›</span>
-              : <a class="dash-arrow" href={link(view, period.next)} aria-label={`Next ${view}`}>›</a>}
+              : <a class="dash-arrow" href={link(view, period.next)} aria-label="Next">›</a>}
             {period.next !== null && <a class="dash-today" href={`${HEALTH_PATH}?view=${view}`}>Today</a>}
           </div>
           <h2>{period.title}</h2>
         </nav>
 
-        <p class="dash-basis">{basis(period, today)}</p>
+        <p class="dash-basis">{basis(period, today, isCompared)}</p>
         <dl class="dash-tiles">
           {TILES.map((name) => {
             const { value, coverage, change, soFar } = show(name);
@@ -269,8 +295,9 @@ const none = '–';
           })}
         </dl>
 
-        {view === 'week' && (
+        {view !== 'day' && (
           <>
+            {size !== 'day' && <p class="dash-basis dash-charts-basis">The charts show the daily average of each {size}.</p>}
             <ChartStyle name="wide" label="Show steps and strain as">
               <Columns
                 title="Steps and strain"
@@ -381,14 +408,14 @@ const none = '–';
           </dl>
         </section>
 
-        {view === 'week' && (
+        {view !== 'day' && (
           <details class="dash-section">
-            <summary>Show the week as a table</summary>
-            <div class="admin-scroll" tabindex="0" role="region" aria-label="The week as a table">
+            <summary>Show as a table</summary>
+            <div class="admin-scroll" tabindex="0" role="region" aria-label="The charts as a table">
               <table class="admin-table admin-table-wide">
                 <thead>
                   <tr>
-                    <th scope="col">Day</th>
+                    <th scope="col">{size === 'day' ? 'Day' : size === 'week' ? 'Week' : 'Month'}</th>
                     <th scope="col">Steps</th>
                     <th scope="col">Recovery</th>
                     <th scope="col">Asleep</th>
@@ -401,16 +428,19 @@ const none = '–';
                   </tr>
                 </thead>
                 <tbody>
-                  {inWeek.map(({ on, day }) => (
+                  {slots.map(({ slot, now, href }) => (
                     <tr>
-                      <th scope="row">{shortDate(on)}{day?.partial && ' (so far)'}</th>
-                      <td>{day?.steps == null ? none : METRICS.steps.show(day.steps)}</td>
-                      <td>{day?.recovery == null ? none : METRICS.recovery.show(day.recovery)}</td>
-                      {([day?.asleepMs, day?.deepMs, day?.remMs, day?.lightMs, day?.neededMs]).map((ms) => (
-                        <td>{ms == null ? none : hoursMinutes(ms)}</td>
+                      <th scope="row">
+                        {href === null ? slot.title : <a href={href}>{slot.title}</a>}
+                        {(now.running || now.runningDay) && ' (so far)'}
+                      </th>
+                      <td>{now.steps === null ? none : METRICS.steps.show(now.steps)}</td>
+                      <td>{now.recovery === null ? none : METRICS.recovery.show(now.recovery)}</td>
+                      {[now.asleepMs, now.deepMs, now.remMs, now.lightMs, now.neededMs].map((ms) => (
+                        <td>{ms === null ? none : hoursMinutes(ms)}</td>
                       ))}
-                      <td>{day?.strain == null ? none : METRICS.strain.show(day.strain)}</td>
-                      <td>{day?.workouts.map(({ sport }) => sport).join(', ') || none}</td>
+                      <td>{now.strain === null ? none : METRICS.strain.show(now.strain)}</td>
+                      <td>{size === 'day' ? now.workouts.join(', ') || none : now.workouts.length}</td>
                     </tr>
                   ))}
                 </tbody>

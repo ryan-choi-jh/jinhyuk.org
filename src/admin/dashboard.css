@@ -96,6 +96,10 @@ span.dash-arrow {
   font-size: 14px;
 }
 
+.admin-main .dash-charts-basis {
+  margin: 32px 0 -16px;
+}
+
 .dash-tiles {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -402,11 +406,13 @@ span.dash-arrow {
 }
 
 .chart-label {
-  display: block;
+  /* Centred even when it is wider than its column. */
+  display: flex;
+  justify-content: center;
+  white-space: nowrap;
   color: var(--muted);
   font-size: 12px;
   line-height: 28px;
-  text-align: center;
 }
 
 .chart-column:is(:hover, :focus-visible) :is(.chart-stack, .chart-dot) {
@@ -446,16 +452,29 @@ span.dash-arrow {
   display: block;
 }
 
-/* Kept on the page at both ends of the week. */
-.chart-plot li:nth-child(-n + 2) .chart-tip {
+.chart-tip-start {
   left: 0;
   transform: none;
 }
 
-.chart-plot li:nth-last-child(-n + 2) .chart-tip {
+.chart-tip-end {
   right: 0;
   left: auto;
   transform: none;
+}
+
+.chart-dense .chart-bars {
+  gap: 1px;
+}
+
+.chart-dense .chart-mark {
+  width: calc(100% - 2px);
+}
+
+.chart-dense .chart-dot {
+  width: 8px;
+  height: 8px;
+  border-width: 1px;
 }
 
 .dash-section {
@@ -513,4 +532,31 @@ span.dash-arrow {
 
 .dash-stages i:last-child {
   border-radius: 0 4px 4px 0;
+}
+
+.narrow-only {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .wide-only {
+    display: none;
+  }
+
+  .narrow-only {
+    display: inline;
+  }
+
+  .dash-nav ul {
+    width: 100%;
+  }
+
+  .dash-nav li {
+    flex: 1;
+  }
+
+  .dash-nav ul a {
+    padding: 0;
+    text-align: center;
+  }
 }

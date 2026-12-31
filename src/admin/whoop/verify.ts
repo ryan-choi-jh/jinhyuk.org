@@ -20,14 +20,14 @@ import { addDays, localDate, toDays } from './days.ts';
 import type { HealthDay, RawCycle, RawSleep } from './days.ts';
 import { openPool } from './db.ts';
 import { fakeWhoop, invented, inventedHistory } from './fake.mjs';
-import { isDate, monday, periodOf } from './period.ts';
+import { VIEWS, daysBetween, isDate, monday, periodOf, slotsOf } from './period.ts';
 import { postgresRecords } from './records.ts';
 import type { Kind, RecordStore, Saved, SyncState } from './records.ts';
 import { open, seal } from './seal.ts';
 import { stepHistory, tally } from './steps.ts';
 import { postgresStore } from './store.ts';
 import type { Connection, ConnectionStore } from './store.ts';
-import { METRICS, average, basis, figure, hoursMinutes, recoveryBand, ticks } from './summary.ts';
+import { METRICS, average, basis, bucketOf, figure, hoursMinutes, recoveryBand, ticks } from './summary.ts';
 import { sync } from './sync.ts';
 
 const config = { clientId: 'client', clientSecret: 'client-secret', databaseUrl: 'unused' };
@@ -489,6 +489,43 @@ await check('only real dates are dates', () => {
   for (const value of [null, '', '2026-02-30', '2027-02-29', '2026-13-01', '2026-1-1', 'today']) assert.ok(!isDate(value));
 });
 
+await check('the longer periods start and end where the calendar says', () => {
+  const of = (view: Parameters<typeof periodOf>[0], date: string) => {
+    const { from, to, title, against, next } = periodOf(view, date, '2030-01-01');
+    return [from, to, title, against.from, against.to, next];
+  };
+  assert.deepEqual(of('2weeks', '2026-01-05'), ['2026-01-05', '2026-01-18', 'Jan 5 – Jan 18, 2026', '2025-12-22', '2026-01-04', '2026-01-19']);
+  assert.deepEqual(of('2weeks', '2026-01-04').slice(0, 2), ['2025-12-22', '2026-01-04']);
+  assert.deepEqual(of('month', '2028-02-29'), ['2028-02-01', '2028-02-29', 'February 2028', '2028-01-01', '2028-01-31', '2028-03-01']);
+  assert.deepEqual(of('quarter', '2027-01-15'), ['2027-01-01', '2027-03-31', 'Q1 2027', '2026-10-01', '2026-12-31', '2027-04-01']);
+  assert.deepEqual(of('half', '2026-12-31'), ['2026-07-01', '2026-12-31', 'July – December 2026', '2026-01-01', '2026-06-30', '2027-01-01']);
+  assert.deepEqual(of('year', '2028-07-04'), ['2028-01-01', '2028-12-31', '2028', '2027-01-01', '2027-12-31', '2029-01-01']);
+});
+await check('every day is in exactly one period and one bar, for three years', () => {
+  for (const view of VIEWS) {
+    let expected = periodOf(view, '2026-01-01', '2030-01-01').from;
+    while (expected < '2029-01-01') {
+      const period = periodOf(view, expected, '2030-01-01');
+      assert.equal(period.from, expected, view);
+      assert.equal(periodOf(view, period.to, '2030-01-01').from, expected, view);
+      assert.equal(periodOf(view, period.previous, '2030-01-01').next, period.from, view);
+      for (const slot of slotsOf(period)) {
+        assert.equal(slot.from, expected, view);
+        assert.ok(slot.to >= slot.from && slot.to <= period.to, view);
+        expected = periodOf('day', slot.to, '2030-01-01').next as string;
+      }
+      assert.equal(expected, period.next, view);
+    }
+  }
+});
+await check('weeks are clipped to the quarter, and a year is twelve months', () => {
+  const quarter = slotsOf(periodOf('quarter', '2026-10-01', '2030-01-01'));
+  assert.deepEqual([quarter[0]?.from, quarter[0]?.to, quarter[1]?.from], ['2026-10-01', '2026-10-04', '2026-10-05']);
+  assert.equal(quarter.at(-1)?.to, '2026-12-31');
+  assert.deepEqual(quarter.map(({ label }) => label).filter(Boolean), ['Oct', 'Nov', 'Dec']);
+  assert.equal(slotsOf(periodOf('year', '2026-10-01', '2030-01-01')).length, 12);
+});
+
 console.log('\nFigures');
 {
   const blank: HealthDay = {
@@ -524,7 +561,7 @@ console.log('\nFigures');
     assert.equal(change, 'No change'); // (40 + 40 + 100) / 3
   });
   await check('the page says what it compares with', () => {
-    assert.equal(basis(week, WEDNESDAY), 'Daily averages, compared with the same days the week before.');
+    assert.equal(basis(week, WEDNESDAY), 'Daily averages, compared with the same days of the week before.');
     assert.equal(basis(periodOf('week', '2026-12-21', WEDNESDAY), WEDNESDAY), 'Daily averages, compared with the week before.');
   });
   await check('a finished week is compared with a whole week', () => {
@@ -552,6 +589,40 @@ console.log('\nFigures');
     const two = [day('2026-12-28', { asleepMs: 7 * 3_600_000 }), day('2026-12-29', { asleepMs: 6.5 * 3_600_000 })];
     const asleep = figure(METRICS.asleep, periodOf('day', '2026-12-29', WEDNESDAY), two, WEDNESDAY);
     assert.deepEqual([asleep.value, asleep.change], ['6h 30m', '−30m']);
+  });
+  const run = (from: string, count: number, steps: number) =>
+    Array.from({ length: count }, (_, index) =>
+      day(new Date(Date.parse(from) + index * 86_400_000).toISOString().slice(0, 10), { steps, recovery: steps / 100 }));
+  await check('months of different lengths compare whole with whole', () => {
+    // February's 28 days against all 31 of January, whose last three are huge.
+    const all = [...run('2026-01-01', 28, 1000), ...run('2026-01-29', 3, 32_000), ...run('2026-02-01', 28, 4000)];
+    const { coverage, change } = figure(METRICS.steps, periodOf('month', '2026-02-10', '2026-06-01'), all, '2026-06-01');
+    assert.deepEqual([coverage, change], ['28 of 28 days', 'No change']); // (28,000 + 96,000) / 31 = 4,000
+    // On March 31, 30 days are over. February never had that many, so all of it counts.
+    const march = [...run('2026-02-01', 28, 2000), ...run('2026-03-01', 30, 3000)];
+    assert.equal(figure(METRICS.steps, periodOf('month', '2026-03-31', '2026-03-31'), march, '2026-03-31').change, '+50%');
+  });
+  await check('no comparison with a period that is mostly missing', () => {
+    const all = [...run('2025-08-14', 140, 5000), ...run('2026-01-01', 365, 6000)];
+    const year = periodOf('year', '2026-05-05', '2027-02-01');
+    assert.deepEqual(figure(METRICS.steps, year, all, '2027-02-01'), {
+      value: '6,000', coverage: '365 of 365 days', change: null, soFar: false,
+    });
+    assert.match(basis(year, '2027-02-01', false), /^Daily averages\. Not enough is saved from the year before/);
+  });
+  await check('a bar for a week or month averages its days, and counts its bands', () => {
+    const [week1] = slotsOf(periodOf('quarter', '2026-10-01', '2030-01-01')); // Oct 1 to 4
+    const some = [
+      day('2026-09-30', { steps: 99_999 }),
+      day('2026-10-01', { steps: 1000, recovery: 70, workouts: [{ sport: 'run', start: '', minutes: 1, strain: 1 }] }),
+      day('2026-10-03', { steps: 2000, recovery: 20 }),
+      day('2026-10-04', { steps: 5, recovery: 40, partial: true }),
+      day('2026-10-05', { steps: 99_999 }),
+    ];
+    const bucket = bucketOf(week1 as NonNullable<typeof week1>, some, '2026-10-04');
+    assert.equal(bucket.steps, 1500);
+    assert.equal(bucket.recovery, (70 + 20 + 40) / 3);
+    assert.deepEqual([bucket.bands, bucket.workouts, bucket.running], [{ green: 1, yellow: 1, red: 1 }, ['run'], true]);
   });
   await check('durations, bands and axes round the way they read', () => {
     assert.deepEqual([hoursMinutes(3_599_000), hoursMinutes(59.4 * 60_000), hoursMinutes(0)], ['1h 00m', '59m', '0m']);

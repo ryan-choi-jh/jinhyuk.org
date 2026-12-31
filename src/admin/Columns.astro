@@ -1,12 +1,12 @@
 ---
 /**
- * A week of days, as bars and as lines. Both are on the page, and the toggle
+ * A stretch of time, as bars and as lines. Both are on the page, and the toggle
  * above (./ChartStyle.astro) decides which one shows, so switching is instant.
  *
  * Mostly plain HTML, so it fits any width without a script and its text never
  * shrinks. Only the lines between points are SVG, stretched to fit.
  *
- * Each day is a link. Pointing at one, or tabbing to it, shows its numbers. The
+ * Each column is a link. Pointing at one, or tabbing to it, shows its numbers. The
  * page also carries a table with the same values.
  */
 export type Part = { value: number; color: string };
@@ -18,6 +18,8 @@ export type Line = { color: string; right?: boolean; dashed?: boolean };
 export type Column = {
   date: string;
   label: string;
+  /** The label for a narrow screen. */
+  short: string;
   href: string | null;
   /** Side by side. Empty when there is nothing for the day. */
   bars: Bar[];
@@ -47,6 +49,12 @@ const share = (value: number, right = false) =>
   Math.min(100, (value / ((right ? rightTicks : ticks)?.at(-1) || 1)) * 100);
 const percent = (value: number, right = false) => `${share(value, right).toFixed(2)}%`;
 
+/** Too many columns for full-size gaps and dots. */
+const isDense = columns.length > 14;
+/** Pop-ups open towards the middle, so they stay on the page. */
+const side = (index: number) =>
+  index < columns.length / 3 ? 'chart-tip-start' : index >= (columns.length * 2) / 3 ? 'chart-tip-end' : undefined;
+
 const segments = lines.flatMap(({ color, right, dashed }, line) =>
   columns.slice(1).flatMap((column, index) => {
     const from = columns[index]?.points[line]?.value;
@@ -65,7 +73,7 @@ const segments = lines.flatMap(({ color, right, dashed }, line) =>
 );
 ---
 
-<section class="chart">
+<section class:list={['chart', { 'chart-dense': isDense }]}>
   <h2>{title}</h2>
   {
     legend.length > 0 && (
@@ -102,7 +110,7 @@ const segments = lines.flatMap(({ color, right, dashed }, line) =>
       </svg>
       <ol>
         {
-          columns.map(({ date, label, href, bars, points, mark, soFar, text }) => {
+          columns.map(({ date, label, short, href, bars, points, mark, soFar, text }, at) => {
             const Tag = href === null ? 'span' : 'a';
             return (
               <li>
@@ -129,13 +137,16 @@ const segments = lines.flatMap(({ color, right, dashed }, line) =>
                         style={`bottom:${percent(value, lines[index]?.right)};background:${color}`}
                       />
                     ))}
-                  <span class="chart-tip" aria-hidden="true">
+                  <span class:list={['chart-tip', side(at)]} aria-hidden="true">
                     <b>{text[0]}</b>
                     {text.slice(1).map((line) => <span>{line}</span>)}
                     <span>{date}</span>
                   </span>
                 </Tag>
-                <span class="chart-label" aria-hidden="true">{label}</span>
+                <span class="chart-label" aria-hidden="true">
+                  <span class="wide-only">{label}</span>
+                  <span class="narrow-only">{short}</span>
+                </span>
               </li>
             );
           })
