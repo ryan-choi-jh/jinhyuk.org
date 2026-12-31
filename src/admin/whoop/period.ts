@@ -11,7 +11,8 @@ export const VIEWS = ['day', 'week', '2weeks', 'month', 'quarter', 'half', 'year
 export type View = (typeof VIEWS)[number];
 
 export type Period = {
-  view: View;
+  /** `custom` is a first and last day the owner picked. */
+  view: View | 'custom';
   /** First and last date, both included. */
   from: string;
   to: string;
@@ -87,7 +88,7 @@ function starts(view: Exclude<View, 'day'>, date: string): { from: string; previ
   return { from, previous: firstOf(from, -length), next: firstOf(from, length) };
 }
 
-function titleOf(view: View, from: string, to: string): string {
+function titleOf(view: View | 'custom', from: string, to: string): string {
   const year = from.slice(0, 4);
   switch (view) {
     case 'day':
@@ -132,6 +133,34 @@ export function periodOf(view: View, asked: string, today: string): Period {
   };
 }
 
+/** A first and last day, in either order, kept between the first saved day and today. */
+export function customPeriod(a: string, b: string, earliest: string, today: string): Period {
+  const keep = (date: string) => (date < earliest ? earliest : date > today ? today : date);
+  const [from, to] = a <= b ? [keep(a), keep(b)] : [keep(b), keep(a)];
+  if (from === to) return periodOf('day', from, today);
+  const length = daysBetween(from, to) + 1;
+  return {
+    view: 'custom',
+    from,
+    to,
+    title: titleOf('custom', from, to),
+    against: { from: addDays(from, -length), to: addDays(from, -1), name: `the ${length} days before` },
+    previous: addDays(from, -length),
+    next: to < today ? addDays(to, 1) : null,
+  };
+}
+
+/** The range one step earlier or later, as long as this one. Later stops at today. */
+export function stepOf({ from, to }: Period, step: 1 | -1, earliest: string, today: string): { from: string; to: string } | null {
+  const length = daysBetween(from, to) + 1;
+  let last = addDays(to, step * length);
+  if (step === 1 && to >= today) return null;
+  if (step === -1 && from <= earliest) return null;
+  if (last > today) last = today;
+  const first = addDays(last, 1 - length);
+  return first < earliest ? { from: earliest, to: addDays(earliest, length - 1) } : { from: first, to: last };
+}
+
 export type Slot = {
   from: string;
   to: string;
@@ -145,12 +174,18 @@ export type Slot = {
 };
 
 /** What one bar of a chart covers: a day, a week or a month. */
-export const slotSize = (view: View) =>
-  view === 'year' ? 'month' : view === 'quarter' || view === 'half' ? 'week' : 'day';
+export function slotSize({ view, from, to }: Pick<Period, 'view' | 'from' | 'to'>): 'day' | 'week' | 'month' {
+  if (view === 'custom') {
+    const length = daysBetween(from, to) + 1;
+    return length <= 31 ? 'day' : length <= 184 ? 'week' : 'month';
+  }
+  return view === 'year' ? 'month' : view === 'quarter' || view === 'half' ? 'week' : 'day';
+}
 
 /** The period cut into its bars. Weeks are clipped to it, so none counts a day outside. */
 export function slotsOf(period: Period): Slot[] {
-  const size = slotSize(period.view);
+  const size = slotSize(period);
+  const length = daysBetween(period.from, period.to) + 1;
   const slots: Slot[] = [];
   for (let from = period.from; from <= period.to; ) {
     const next = size === 'day' ? addDays(from, 1) : size === 'week' ? addDays(monday(from), 7) : firstOf(from, 1);
@@ -161,13 +196,18 @@ export function slotsOf(period: Period): Slot[] {
     let short = label;
     if (period.view === '2weeks') short = label.slice(0, 1);
     if (period.view === 'month') short = label = slots.length % 7 === 0 ? String(slots.length + 1) : '';
+    if (period.view === 'custom' && size === 'day' && length > 7) {
+      short = label = slots.length % 7 === 0 ? format(from, { month: 'short', day: 'numeric' }) : '';
+    }
     if (size === 'week') short = label = isNewMonth ? monthName : '';
     if (size === 'month') [label, short] = [monthName, monthName.slice(0, 1)];
+    // Past a year there is only room for where each one starts.
+    if (size === 'month' && length > 366) short = label = from.slice(5, 7) === '01' ? from.slice(0, 4) : '';
     slots.push({
       from,
       to,
       title:
-        size === 'month'
+        size === 'month' && from === firstOf(from) && addDays(to, 1) === firstOf(from, 1)
           ? titleOf('month', from, to)
           : from === to
             ? shortDate(from)

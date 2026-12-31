@@ -1,0 +1,38 @@
+---
+/**
+ * The dates being shown, as a button that opens a calendar to pick others.
+ *
+ * The form alone is enough: two date fields and a button. calendar.js draws the
+ * calendar above them and keeps the two in step.
+ */
+interface Props {
+  title: string;
+  from: string;
+  to: string;
+  earliest: string;
+  today: string;
+}
+
+const { title, from, to, earliest, today } = Astro.props;
+const limits = { min: earliest, max: today, required: true };
+---
+
+<details class="dates">
+  <summary>
+    <h2>{title}</h2>
+    <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3">
+      <rect x="1.5" y="2.5" width="13" height="12" rx="2"></rect>
+      <path d="M1.5 6.5h13M5 1v3M11 1v3"></path>
+    </svg>
+    <span class="dates-hint">Choose dates</span>
+  </summary>
+  <form class="dates-panel" action="/admin/health">
+    <div class="dates-calendar" data-calendar></div>
+    <p class="dates-status" role="status" data-status></p>
+    <div class="dates-fields">
+      <label>From<input type="date" name="from" value={from} {...limits} /></label>
+      <label>To<input type="date" name="to" value={to} {...limits} /></label>
+      <button class="admin-button" type="submit">Show</button>
+    </div>
+  </form>
+</details>

@@ -10,6 +10,12 @@ export async function ownersToday(records: RecordStore, now = new Date()): Promi
   return localDate(now.toISOString(), (recent.at(-1) as RawCycle | undefined)?.timezone_offset ?? 'Z');
 }
 
+/** The first day anything is saved for, or `today` before there is any. */
+export async function firstSavedDay(records: RecordStore, today: string): Promise<string> {
+  const cycle = (await records.earliest()) as RawCycle | null;
+  return cycle === null ? today : localDate(cycle.start, cycle.timezone_offset);
+}
+
 /** The days from `from` to `to`, both included. Dates with nothing saved are left out. */
 export async function loadDays(records: RecordStore, from: string, to: string): Promise<HealthDay[]> {
   // Wider than asked: a day's cycle can begin the evening before, and the edges

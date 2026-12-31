@@ -2,7 +2,9 @@
 /**
  * GET /admin/health?view=week&date=2026-12-31
  *
- * The dashboard. The address holds a view and a date, and never a health value.
+ * GET /admin/health?from=2026-12-01&to=2026-12-31
+ *
+ * The dashboard. The address holds a view and dates, and never a health value.
  * The owner only: see ../server/gate.ts.
  */
 export const prerender = false;
@@ -11,9 +13,11 @@ import AdminLayout from '../AdminLayout.astro';
 import ChartStyle from '../ChartStyle.astro';
 import Columns from '../Columns.astro';
 import type { Column } from '../Columns.astro';
+import DateRange from '../DateRange.astro';
 import Figures from '../Figures.astro';
 import Workouts from '../Workouts.astro';
 import '../dashboard.css';
+import calendarScript from '../calendar.js?url&no-inline';
 import chartStyleScript from '../chart-style.js?url&no-inline';
 import refreshScript from '../refresh.js?url&no-inline';
 import { ownerOf } from '../server/gate.ts';
@@ -21,9 +25,9 @@ import { bodyDuring } from '../whoop/body.ts';
 import type { BodyEntry } from '../whoop/body.ts';
 import { CONNECTION_PATH, HEALTH_PATH, whoopConfig } from '../whoop/config.ts';
 import type { HealthDay } from '../whoop/days.ts';
-import { loadDays, ownersToday } from '../whoop/load.ts';
-import { VIEWS, isDate, periodOf, shortDate, slotSize, slotsOf } from '../whoop/period.ts';
-import type { View } from '../whoop/period.ts';
+import { firstSavedDay, loadDays, ownersToday } from '../whoop/load.ts';
+import { VIEWS, customPeriod, isDate, periodOf, shortDate, slotSize, slotsOf, stepOf } from '../whoop/period.ts';
+import type { Period, View } from '../whoop/period.ts';
 import { KINDS } from '../whoop/records.ts';
 import type { Kind, SyncState } from '../whoop/records.ts';
 import { isStale, syncedAgo } from '../whoop/status.ts';
@@ -33,7 +37,6 @@ import { METRICS, basis, bucketOf, figure, height, hoursMinutes, recoveryBand, t
 
 const owner = ownerOf(Astro.locals);
 const query = Astro.url.searchParams;
-const view: View = VIEWS.find((name) => name === query.get('view')) ?? 'week';
 /** In full, and for a phone. */
 const NAMES: Record<View, [string, string]> = {
   day: ['Day', 'D'],
@@ -50,6 +53,8 @@ let states: Partial<Record<Kind, SyncState>> = {};
 let days: HealthDay[] = [];
 let today = '';
 let bodyEntries: BodyEntry[] = [];
+let period: Period | null = null;
+let earliest = '';
 let databaseDown = false;
 const settings = whoopConfig();
 if ('config' in settings) {
@@ -61,20 +66,39 @@ if ('config' in settings) {
       ownersToday(records),
       body.all(),
     ]);
-    const wanted = query.get('date');
-    const { against, to } = periodOf(view, isDate(wanted) ? wanted : today, today);
-    days = await loadDays(records, against.from, to);
+    earliest = await firstSavedDay(records, today);
+    if (KINDS.every((kind) => states[kind]?.complete === true)) {
+      const [from, to, on] = [query.get('from'), query.get('to'), query.get('date')];
+      period =
+        isDate(from) && isDate(to)
+          ? customPeriod(from, to, earliest, today)
+          : periodOf(VIEWS.find((name) => name === query.get('view')) ?? 'week', isDate(on) ? on : today, today);
+      days = await loadDays(records, period.against.from, period.to);
+    }
   } catch {
     databaseDown = true;
     console.error('Dashboard: the database could not be read');
   }
 }
-const ready = !databaseDown && KINDS.every((kind) => states[kind]?.complete === true);
+const ready = period !== null && !databaseDown;
+if (databaseDown) period = null;
 
+const view = period?.view ?? 'week';
+// Kept when changing view, so Month opens the month being looked at.
 const asked = query.get('date');
-const date = isDate(asked) && asked <= today ? asked : today;
-const period = ready ? periodOf(view, date, today) : null;
+const date = period === null ? today : isDate(asked) && asked >= period.from && asked <= period.to ? asked : period.to > today ? today : period.to;
 const link = (to: View, on: string) => `${HEALTH_PATH}?view=${to}&date=${on}`;
+const rangeLink = (range: { from: string; to: string }) => `${HEALTH_PATH}?from=${range.from}&to=${range.to}`;
+const step = (by: 1 | -1): string | null => {
+  if (period === null) return null;
+  if (period.view === 'custom') {
+    const range = stepOf(period, by, earliest, today);
+    return range && rangeLink(range);
+  }
+  const on = by === 1 ? period.next : period.previous;
+  return on && link(period.view, on);
+};
+const [previous, next] = [step(-1), step(1)];
 
 const isConnected = connection?.status === 'ok';
 const shouldRefresh = ready && isConnected && isStale(states);
@@ -102,7 +126,7 @@ const weightChange = (() => {
   return `${change > 0 ? '+' : '−'}${weight(Math.abs(change))} in this period`;
 })();
 const only = view === 'day' ? days.find((day) => day.date === date) : undefined;
-const size = slotSize(view);
+const size = period === null ? 'day' : slotSize(period);
 const slots =
   period === null || view === 'day'
     ? []
@@ -234,6 +258,7 @@ const none = '–';
 
 <AdminLayout title="Health" owner={owner}>
   {shouldRefresh && <script is:inline defer slot="head" src={refreshScript}></script>}
+  {ready && <script is:inline defer slot="head" src={calendarScript}></script>}
   {view !== 'day' && <script is:inline defer slot="head" src={chartStyleScript}></script>}
   <header class="dash-head">
     <h1>Health</h1>
@@ -279,13 +304,15 @@ const none = '–';
             ))}
           </ul>
           <div>
-            <a class="dash-arrow" href={link(view, period.previous)} aria-label="Previous">‹</a>
-            {period.next === null
+            {previous === null
+              ? <span class="dash-arrow" aria-hidden="true">‹</span>
+              : <a class="dash-arrow" href={previous} aria-label="Previous">‹</a>}
+            {next === null
               ? <span class="dash-arrow" aria-hidden="true">›</span>
-              : <a class="dash-arrow" href={link(view, period.next)} aria-label="Next">›</a>}
-            {period.next !== null && <a class="dash-today" href={`${HEALTH_PATH}?view=${view}`}>Today</a>}
+              : <a class="dash-arrow" href={next} aria-label="Next">›</a>}
+            {next !== null && period.view !== 'custom' && <a class="dash-today" href={`${HEALTH_PATH}?view=${view}`}>Today</a>}
           </div>
-          <h2>{period.title}</h2>
+          <DateRange title={period.title} from={period.from} to={period.to < today ? period.to : today} earliest={earliest} today={today} />
         </nav>
 
         <p class="dash-basis">{basis(period, today, isCompared)}</p>

@@ -34,6 +34,7 @@
 }
 
 .dash-nav {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -63,7 +64,7 @@
   color: var(--ink);
 }
 
-.dash-nav div {
+.dash-nav > div {
   display: flex;
   align-items: center;
 }
@@ -575,7 +576,231 @@ span.dash-arrow {
   display: none;
 }
 
+/* The dates, and the calendar they open. */
+.dates summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.dates summary::-webkit-details-marker {
+  display: none;
+}
+
+.dates summary:hover,
+.dates[open] summary {
+  background: var(--toggle-on);
+}
+
+.dates summary svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.dates-hint {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.dates-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 5;
+  width: 620px;
+  padding: 20px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
+}
+
+.dates-calendar {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 28px;
+}
+
+.dates-arrow {
+  position: absolute;
+  top: -8px;
+  left: 0;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 400 24px/1 var(--sans);
+  cursor: pointer;
+}
+
+.dates-arrow:last-child {
+  right: 0;
+  left: auto;
+}
+
+.dates-arrow:disabled {
+  color: var(--rule);
+  cursor: default;
+}
+
+.admin-main .dates-name {
+  margin: 0 0 12px;
+  color: var(--ink);
+  line-height: 28px;
+  text-align: center;
+}
+
+.dates-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  row-gap: 2px;
+}
+
+.dates-weekday {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 28px;
+  text-align: center;
+}
+
+.dates-day {
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink);
+  font: 400 14px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.dates-day:hover {
+  background: var(--toggle-on);
+}
+
+.dates-day:disabled {
+  background: none;
+  color: var(--toggle-off);
+  opacity: 0.5;
+  cursor: default;
+}
+
+.dates-inside {
+  border-radius: 0;
+  background: var(--toggle-on);
+}
+
+.dates-end,
+.dates-end:hover {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.dates-first {
+  border-radius: 8px 0 0 8px;
+}
+
+.dates-last {
+  border-radius: 0 8px 8px 0;
+}
+
+.dates-day:focus-visible {
+  position: relative;
+  z-index: 1;
+  outline-offset: 1px;
+}
+
+.admin-main .dates-status {
+  max-width: none;
+  min-height: 24px;
+  margin: 12px 0;
+  font-size: 14px;
+}
+
+.admin-main .dates-status:empty {
+  display: none;
+}
+
+.dates-fields {
+  display: flex;
+  align-items: end;
+  gap: 12px;
+}
+
+.dates-fields label {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.dates-fields input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  /* 16px, or an iPhone zooms in on it. */
+  font: 400 16px/1 var(--sans);
+}
+
+.dates-fields input::-webkit-calendar-picker-indicator {
+  display: none;
+}
+
+.dates-fields button {
+  height: 44px;
+}
+
 @media (max-width: 720px) {
+  .dates {
+    /* The arrows' own room would push the dates in from the edge. */
+    margin-left: -12px;
+  }
+
+  .dates-panel {
+    left: 0;
+    width: auto;
+    padding: 16px;
+  }
+
+  .dates-calendar {
+    grid-template-columns: 1fr;
+  }
+
+  .dates-earlier {
+    display: none;
+  }
+
+  .dates-fields {
+    flex-wrap: wrap;
+  }
+
+  .dates-fields label {
+    flex: 1 1 40%;
+  }
+
+  .dates-fields button {
+    width: 100%;
+  }
+
   .wide-only {
     display: none;
   }

@@ -314,11 +314,19 @@ if (process.env.TEST_DATABASE_URL === undefined) {
       ['month', 'December 2026'],
       ['quarter', 'Q4 2026'],
       ['half', 'July – December 2026'],
-      ['year', '2026 Daily averages'],
+      ['year', '2026 Choose dates'],
     ]) {
       const text = await read(`/admin/health?view=${view}&date=2026-12-23`);
       assert.ok(text.includes(title), `missing: ${title}`);
       assert.match(text, /Asleep 7h 30m/, view);
+    }
+
+    // Dec 21 to 24 by hand: steps of 5,009 to 5,006 make 5,007.5.
+    const range = await read('/admin/health?from=2026-12-24&to=2026-12-21');
+    assert.match(range, /Dec 21 – Dec 24, 2026/);
+    assert.match(range, /compared with the 4 days before\. Steps 5,008/);
+    for (const odd of ['from=2026-12-01', 'from=x&to=y', 'from=0001-01-01&to=9999-12-31', 'from=2026-12-24&to=2026-12-24']) {
+      assert.match(await read(`/admin/health?${odd}`), /Steps/, odd);
     }
 
     const day = await read('/admin/health?view=day&date=2026-12-27');

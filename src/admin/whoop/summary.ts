@@ -194,6 +194,7 @@ export function figure(metric: Metric, period: Period, days: readonly HealthDay[
 export function basis(period: Period, today: string, isCompared = true): string {
   if (period.view === 'day') return `Compared with the ${period.against.name}.`;
   if (!isCompared) return `Daily averages. Not enough is saved from ${period.against.name} to compare.`;
+  if (period.view === 'custom') return `Daily averages, compared with ${period.against.name}.`;
   const same = period.to >= today ? 'the same days of ' : '';
   return `Daily averages, compared with ${same}${period.against.name}.`;
 }

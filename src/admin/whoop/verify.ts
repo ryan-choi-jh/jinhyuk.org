@@ -21,7 +21,7 @@ import type { HealthDay, RawCycle, RawSleep, Workout } from './days.ts';
 import { bodyDuring, postgresBody, toBody } from './body.ts';
 import { openPool } from './db.ts';
 import { fakeWhoop, invented, inventedHistory } from './fake.mjs';
-import { VIEWS, daysBetween, isDate, monday, periodOf, slotsOf } from './period.ts';
+import { VIEWS, customPeriod, daysBetween, isDate, monday, periodOf, slotSize, slotsOf, stepOf } from './period.ts';
 import { postgresRecords } from './records.ts';
 import type { Kind, RecordStore, Saved, SyncState } from './records.ts';
 import { open, seal } from './seal.ts';
@@ -234,6 +234,7 @@ function memoryRecords(): RecordStore {
         .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
         .map((row) => row.raw),
     recoveriesFor: async (ids) => ids.flatMap((id) => rows.get(`recovery:${id}`)?.raw ?? []),
+    earliest: async () => all('cycle').sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0]?.raw ?? null,
     counts: async () => ({
       cycle: all('cycle').length,
       recovery: all('recovery').length,
@@ -564,6 +565,41 @@ await check('weeks are clipped to the quarter, and a year is twelve months', () 
   assert.deepEqual(quarter.map(({ label }) => label).filter(Boolean), ['Oct', 'Nov', 'Dec']);
   assert.equal(slotsOf(periodOf('year', '2026-10-01', '2030-01-01')).length, 12);
 });
+
+{
+  const FIRST = '2025-08-14';
+  const TODAY = '2027-01-05';
+  const custom = (a: string, b: string) => customPeriod(a, b, FIRST, TODAY);
+  await check('a picked range works in either order and stays between the first day and today', () => {
+    const range = custom('2026-12-20', '2026-12-01');
+    assert.deepEqual([range.from, range.to, range.title], ['2026-12-01', '2026-12-20', 'Dec 1 – Dec 20, 2026']);
+    assert.deepEqual(range.against, { from: '2026-11-11', to: '2026-11-30', name: 'the 20 days before' });
+    assert.deepEqual([custom('0001-01-01', '9999-12-31').from, custom('0001-01-01', '9999-12-31').to], [FIRST, TODAY]);
+    assert.equal(custom('2026-12-20', '2026-12-20').view, 'day');
+    assert.equal(custom('2020-01-01', '2020-02-01').from, FIRST);
+  });
+  await check('its arrows move by its own length, and stop at both ends', () => {
+    const range = custom('2026-12-01', '2026-12-20');
+    assert.deepEqual(stepOf(range, -1, FIRST, TODAY), { from: '2026-11-11', to: '2026-11-30' });
+    assert.deepEqual(stepOf(range, 1, FIRST, TODAY), { from: '2026-12-17', to: TODAY }); // still 20 days
+    assert.equal(stepOf(custom('2026-12-20', TODAY), 1, FIRST, TODAY), null);
+    assert.deepEqual(stepOf(custom('2025-08-20', '2025-08-29'), -1, FIRST, TODAY), { from: FIRST, to: '2025-08-23' });
+    assert.equal(stepOf(custom(FIRST, '2025-08-29'), -1, FIRST, TODAY), null);
+  });
+  await check('its bars are days, weeks or months by length, and cover it once', () => {
+    for (const [to, size] of [['2026-01-31', 'day'], ['2026-02-01', 'week'], ['2026-07-03', 'week'], ['2026-07-04', 'month']] as const) {
+      assert.equal(slotSize(custom('2026-01-01', to)), size, to);
+    }
+    for (const [a, b] of [['2026-02-10', '2026-03-05'], ['2026-02-10', '2026-06-17'], [FIRST, TODAY]] as const) {
+      const slots = slotsOf(custom(a, b));
+      assert.equal(slots[0]?.from, a);
+      assert.equal(slots.at(-1)?.to, b);
+      assert.ok(slots.slice(1).every((slot, index) => slot.from === addDays(slots[index]?.to as string, 1)));
+    }
+    const months = slotsOf(custom(FIRST, TODAY));
+    assert.deepEqual([months[0]?.title, months[1]?.title, months.map(({ label }) => label).filter(Boolean)], ['Aug 14 – Aug 31, 2025', 'September 2025', ['2026', '2027']]);
+  });
+}
 
 console.log('\nFigures');
 {

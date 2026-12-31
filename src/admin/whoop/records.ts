@@ -39,6 +39,8 @@ export interface RecordStore {
   replace(kind: Kind, since: Date, records: readonly Saved[], state: SyncState): Promise<void>;
   between(kind: Kind, from: Date, to: Date): Promise<unknown[]>;
   recoveriesFor(cycleIds: readonly (string | number)[]): Promise<unknown[]>;
+  /** The first cycle there is, or null. */
+  earliest(): Promise<unknown>;
   counts(): Promise<Record<Kind, number>>;
 }
 
@@ -137,6 +139,13 @@ export function postgresRecords(pool: pg.Pool): RecordStore {
         [cycleIds.map(String)],
       );
       return rows.map((row) => row.raw);
+    },
+    async earliest() {
+      await prepare();
+      const { rows } = await pool.query<{ raw: unknown }>(
+        `select raw from whoop_record where kind = 'cycle' order by at limit 1`,
+      );
+      return rows[0]?.raw ?? null;
     },
     async counts() {
       await prepare();
