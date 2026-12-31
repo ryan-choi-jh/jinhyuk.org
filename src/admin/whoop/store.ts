@@ -7,6 +7,8 @@
 
 import type pg from 'pg';
 
+import { postgresBody } from './body.ts';
+import type { BodyStore } from './body.ts';
 import { once, openPool } from './db.ts';
 import { postgresRecords } from './records.ts';
 import type { RecordStore } from './records.ts';
@@ -109,13 +111,16 @@ export function postgresStore(pool: pg.Pool): ConnectionStore {
   };
 }
 
-type Stores = { connection: ConnectionStore; records: RecordStore };
+type Stores = { connection: ConnectionStore; records: RecordStore; body: BodyStore };
 let shared: { url: string; stores: Stores } | null = null;
 
 export function storesFor(databaseUrl: string): Stores {
   if (shared?.url !== databaseUrl) {
     const pool = openPool(databaseUrl);
-    shared = { url: databaseUrl, stores: { connection: postgresStore(pool), records: postgresRecords(pool) } };
+    shared = {
+      url: databaseUrl,
+      stores: { connection: postgresStore(pool), records: postgresRecords(pool), body: postgresBody(pool) },
+    };
   }
   return shared.stores;
 }

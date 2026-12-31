@@ -11,21 +11,25 @@ import AdminLayout from '../AdminLayout.astro';
 import ChartStyle from '../ChartStyle.astro';
 import Columns from '../Columns.astro';
 import type { Column } from '../Columns.astro';
+import Figures from '../Figures.astro';
+import Workouts from '../Workouts.astro';
 import '../dashboard.css';
 import chartStyleScript from '../chart-style.js?url&no-inline';
 import refreshScript from '../refresh.js?url&no-inline';
 import { ownerOf } from '../server/gate.ts';
+import { bodyDuring } from '../whoop/body.ts';
+import type { BodyEntry } from '../whoop/body.ts';
 import { CONNECTION_PATH, HEALTH_PATH, whoopConfig } from '../whoop/config.ts';
 import type { HealthDay } from '../whoop/days.ts';
 import { loadDays, ownersToday } from '../whoop/load.ts';
-import { VIEWS, isDate, periodOf, slotSize, slotsOf } from '../whoop/period.ts';
+import { VIEWS, isDate, periodOf, shortDate, slotSize, slotsOf } from '../whoop/period.ts';
 import type { View } from '../whoop/period.ts';
 import { KINDS } from '../whoop/records.ts';
 import type { Kind, SyncState } from '../whoop/records.ts';
 import { isStale, syncedAgo } from '../whoop/status.ts';
 import { storesFor } from '../whoop/store.ts';
 import type { Connection } from '../whoop/store.ts';
-import { METRICS, basis, bucketOf, figure, hoursMinutes, recoveryBand, ticks } from '../whoop/summary.ts';
+import { METRICS, basis, bucketOf, figure, height, hoursMinutes, recoveryBand, ticks, weight } from '../whoop/summary.ts';
 
 const owner = ownerOf(Astro.locals);
 const query = Astro.url.searchParams;
@@ -45,15 +49,17 @@ let connection: Connection | null = null;
 let states: Partial<Record<Kind, SyncState>> = {};
 let days: HealthDay[] = [];
 let today = '';
+let bodyEntries: BodyEntry[] = [];
 let databaseDown = false;
 const settings = whoopConfig();
 if ('config' in settings) {
   try {
-    const { records, ...stores } = storesFor(settings.config.databaseUrl);
-    [connection, states, today] = await Promise.all([
+    const { records, body, ...stores } = storesFor(settings.config.databaseUrl);
+    [connection, states, today, bodyEntries] = await Promise.all([
       stores.connection.read(),
       records.syncStates(),
       ownersToday(records),
+      body.all(),
     ]);
     const wanted = query.get('date');
     const { against, to } = periodOf(view, isDate(wanted) ? wanted : today, today);
@@ -79,16 +85,22 @@ const show = (name: keyof typeof METRICS) =>
     ? { value: null, coverage: null, change: null, soFar: false }
     : figure(METRICS[name], period, days, today);
 const TILES = ['steps', 'recovery', 'asleep', 'strain'] as const;
-const MORE = [
-  'hrv',
-  'restingHr',
-  'sleepPerformance',
-  'respiratoryRate',
-  'spo2',
-  'skinTemp',
-  'kcal',
+const GROUPS = [
+  { title: 'Sleep', names: ['sleepPerformance', 'sleepConsistency', 'sleepEfficiency', 'needed', 'debt', 'awake', 'disturbances'] },
+  { title: 'Recovery and vitals', names: ['hrv', 'restingHr', 'respiratoryRate', 'spo2', 'skinTemp'] },
+  { title: 'All day', names: ['kcal', 'averageHr', 'highestHr'] },
 ] as const;
 
+const inside = period === null ? [] : days.filter((day) => day.date >= period.from && day.date <= period.to);
+const napCount = inside.reduce((sum, { naps }) => sum + naps, 0);
+const napMs = inside.reduce((sum, day) => sum + day.napMs, 0);
+const measured = period === null ? null : bodyDuring(bodyEntries, period.from, period.to);
+const weightChange = (() => {
+  if (measured === null || measured.weightBefore === null || measured.body.weightKg === null) return null;
+  const change = measured.body.weightKg - measured.weightBefore;
+  if (Math.abs(change) < 0.05) return 'No change in this period';
+  return `${change > 0 ? '+' : '−'}${weight(Math.abs(change))} in this period`;
+})();
 const only = view === 'day' ? days.find((day) => day.date === date) : undefined;
 const size = slotSize(view);
 const slots =
@@ -362,51 +374,45 @@ const none = '–';
                   </dd>
                 </div>
               ))}
-              {only.neededMs !== null && <div><dt>Needed</dt><dd>{hoursMinutes(only.neededMs)}</dd></div>}
-              {only.naps > 0 && <div><dt>Naps</dt><dd>{only.naps}</dd></div>}
             </dl>
           </section>
         )}
 
-        {view === 'day' && (
-          <section class="dash-section">
-            <h2>Workouts</h2>
-            {only === undefined || only.workouts.length === 0 ? (
-              <p>None recorded.</p>
-            ) : (
-              <dl class="dash-list">
-                {only.workouts.map(({ sport, start, minutes, strain: load }) => (
-                  <div>
-                    <dt class="dash-sport">{sport.replaceAll(/[_-]/g, ' ')} <span>{start}</span></dt>
-                    <dd>
-                      {minutes === null ? none : hoursMinutes(minutes * 60_000)}
-                      {load !== null && <span>{load.toFixed(1)} strain</span>}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-          </section>
-        )}
-
-        <section class="dash-section">
-          <h2>More</h2>
-          <dl class="dash-list">
-            {MORE.map((name) => {
-              const { value, change, soFar } = show(name);
-              return (
-                <div>
-                  <dt>{METRICS[name].label}</dt>
-                  <dd>
-                    {value ?? none}
-                    {soFar && <span>so far today</span>}
-                    {change && <span>{change}</span>}
-                  </dd>
-                </div>
-              );
-            })}
-          </dl>
-        </section>
+        <div class="dash-groups">
+          {GROUPS.map(({ title, names }) => (
+            <Figures
+              title={title}
+              rows={[
+                ...names.map((name) => {
+                  const { value, change, soFar } = show(name);
+                  return { label: METRICS[name].label, value, notes: [soFar && 'so far today', change] };
+                }),
+                ...(title === 'Sleep' && napCount > 0
+                  ? [{ label: view === 'day' ? 'Naps' : 'Naps, in total', value: String(napCount), notes: [hoursMinutes(napMs)] }]
+                  : []),
+              ]}
+            />
+          ))}
+          <Workouts period={period} days={days} today={today} />
+          {measured !== null && (
+            <Figures
+              title="Body"
+              note={`WHOOP keeps no history of these, so it starts on ${shortDate(bodyEntries[0]?.date ?? today)}.`}
+              rows={[
+                {
+                  label: 'Weight',
+                  value: measured.body.weightKg === null ? null : weight(measured.body.weightKg),
+                  notes: [weightChange],
+                },
+                { label: 'Height', value: measured.body.heightM === null ? null : height(measured.body.heightM) },
+                {
+                  label: 'Max heart rate setting',
+                  value: measured.body.highestHr === null ? null : `${measured.body.highestHr} bpm`,
+                },
+              ]}
+            />
+          )}
+        </div>
 
         {view !== 'day' && (
           <details class="dash-section">

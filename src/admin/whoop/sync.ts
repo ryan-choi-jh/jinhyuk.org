@@ -12,8 +12,11 @@
  * means a long absence leaves no gap.
  */
 
+import { toBody } from './body.ts';
+import type { BodyStore } from './body.ts';
 import { WhoopError, whoopGet } from './client.ts';
 import type { WhoopConfig } from './config.ts';
+import { ownersToday } from './load.ts';
 import { KINDS } from './records.ts';
 import type { Kind, RecordStore, Saved, SyncState } from './records.ts';
 import type { ConnectionStore } from './store.ts';
@@ -40,6 +43,26 @@ function toSaved(kind: Kind, raw: unknown): Saved {
     throw new WhoopError('unavailable', `a ${kind} without an id or a time`);
   }
   return { id: String(id), at, raw };
+}
+
+/** An extra: whatever WHOOP says about it, the rest of the update stands. */
+export async function syncBody(
+  config: WhoopConfig,
+  connection: ConnectionStore,
+  records: RecordStore,
+  store: BodyStore,
+  now = new Date(),
+): Promise<void> {
+  let raw: unknown;
+  try {
+    raw = await whoopGet(config, connection, '/v2/user/measurement/body');
+  } catch (error) {
+    if (!(error instanceof WhoopError)) throw error;
+    console.error('Body measurements were not read:', error.message);
+    return;
+  }
+  const body = toBody(raw);
+  if (body !== null) await store.save(await ownersToday(records, now), body);
 }
 
 export type SyncResult = { finished: boolean };

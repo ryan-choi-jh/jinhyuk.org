@@ -322,10 +322,14 @@ if (process.env.TEST_DATABASE_URL === undefined) {
     }
 
     const day = await read('/admin/health?view=day&date=2026-12-27');
-    for (const words of ['Sunday, December 27, 2026', 'Steps 5,003', 'Deep 1h 30m 20%', 'running 17:00']) {
+    for (const words of ['Sunday, December 27, 2026', 'Steps 5,003', 'Deep 1h 30m 20%', 'Running, 17:00 1h 00m 8.0 strain 140 bpm average',
+      'Consistency 80%', 'Awake in bed 30m', 'Zone 3 20m 33%']) {
       assert.ok(day.includes(words), `missing: ${words}`);
     }
     assert.match(day, /60% Yellow/);
+    // Body measurements begin the day they are first read, so not on an earlier one.
+    assert.doesNotMatch(day, /Weight/);
+    assert.match(await read('/admin/health'), /Weight 75\.0 kg \(165\.3 lb\) Height 180 cm/);
     for (const odd of ['?view=decade', '?date=2026-02-30', '?view=day&date=9999-01-01', '?date=2020-01-01', '?date=%00']) {
       assert.match(await read(`/admin/health${odd}`), /Steps/, odd);
     }
@@ -334,6 +338,10 @@ if (process.env.TEST_DATABASE_URL === undefined) {
     const accept = { ...headers, accept: 'application/json' };
     const quiet = await ask('/api/admin/health/sync', { host, cookie: session, method: 'POST', headers: accept });
     assert.deepEqual(JSON.parse(quiet.body), { outcome: 'synced' });
+
+    whoop.state.body = null; // WHOOP answers 404, and the update still counts
+    const without = await ask('/api/admin/health/sync', { host, cookie: session, method: 'POST', headers: accept });
+    assert.deepEqual(JSON.parse(without.body), { outcome: 'synced' });
 
     const off = await ask('/api/admin/whoop/disconnect', { host, cookie: session, method: 'POST', headers });
     assert.match(off.headers.location, /whoop=disconnected$/);

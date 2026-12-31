@@ -1,0 +1,30 @@
+---
+/** A titled list: a name on the left, its number and what goes with it on the right. */
+export type Row = { label: string; value: string | null; notes?: (string | null | false)[] };
+
+interface Props {
+  title: string;
+  rows: Row[];
+  note?: string;
+}
+
+const { title, rows, note } = Astro.props;
+---
+
+<section class="dash-section">
+  <h2>{title}</h2>
+  {note && <p class="dash-note">{note}</p>}
+  <dl class="dash-list">
+    {
+      rows.map(({ label, value, notes = [] }) => (
+        <div>
+          <dt>{label}</dt>
+          <dd>
+            {value ?? '–'}
+            {notes.map((text) => text && <span>{text}</span>)}
+          </dd>
+        </div>
+      ))
+    }
+  </dl>
+</section>

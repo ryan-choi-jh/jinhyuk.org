@@ -1,0 +1,98 @@
+---
+/** The workouts of a period added up, or one by one for a single day. */
+import Figures from './Figures.astro';
+import type { Row } from './Figures.astro';
+import type { HealthDay } from './whoop/days.ts';
+import type { Period } from './whoop/period.ts';
+import { climb, distance, hoursMinutes } from './whoop/summary.ts';
+import { totalsOf, workoutChange } from './whoop/workouts.ts';
+
+interface Props {
+  period: Period;
+  /** The period and the one it is compared with. */
+  days: HealthDay[];
+  today: string;
+}
+
+const { period, days, today } = Astro.props;
+const inside = days.filter(({ date }) => date >= period.from && date <= period.to);
+const totals = totalsOf(inside);
+const change = workoutChange(period, days, today);
+const isDay = period.view === 'day';
+
+const time = (minutes: number) => hoursMinutes(minutes * 60_000);
+const kcal = (value: number) => `${Math.round(value).toLocaleString('en-US')} kcal`;
+const sportName = (sport: string) => {
+  const words = sport.replaceAll(/[_-]/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+const times = (count: number) => `${count} ${count === 1 ? 'workout' : 'workouts'}`;
+
+const each: Row[] = inside.flatMap((day) =>
+  day.workouts.map((workout) => ({
+    label: `${sportName(workout.sport)}, ${workout.start}`,
+    value: workout.minutes === null ? null : time(workout.minutes),
+    notes: [
+      workout.strain !== null && `${workout.strain.toFixed(1)} strain`,
+      workout.averageHr !== null && `${workout.averageHr} bpm average`,
+      workout.highestHr !== null && `${workout.highestHr} bpm highest`,
+      workout.kcal !== null && kcal(workout.kcal),
+      workout.distanceM !== null && workout.distanceM > 0 && distance(workout.distanceM),
+      workout.climbM !== null && workout.climbM > 0 && `${climb(workout.climbM)} climb`,
+    ],
+  })),
+);
+const summed: Row[] = [
+  { label: 'Workouts', value: String(totals.count), notes: [change?.count ?? null] },
+  { label: 'Time', value: time(totals.minutes), notes: [change?.time ?? null] },
+  ...(totals.kcal === null ? [] : [{ label: 'Energy', value: kcal(totals.kcal) }]),
+  ...(totals.distanceM ? [{ label: 'Distance', value: distance(totals.distanceM) }] : []),
+  ...(totals.climbM ? [{ label: 'Climb', value: climb(totals.climbM) }] : []),
+  ...(totals.highestHr === null ? [] : [{ label: 'Highest heart rate', value: `${totals.highestHr} bpm` }]),
+];
+const zones = totals.zonesMs ?? [];
+const zoned = zones.reduce((sum, ms) => sum + ms, 0);
+const longest = Math.max(...zones, 1);
+---
+
+{
+  totals.count === 0 ? (
+    <section class="dash-section">
+      <h2>Workouts</h2>
+      <p>None recorded.</p>
+    </section>
+  ) : (
+    <Figures title={isDay ? 'Workouts' : 'Workouts, in total'} rows={isDay ? each : summed} />
+  )
+}
+{
+  totals.count > 0 && !isDay && (
+    <Figures
+      title="Sports"
+      rows={totals.sports.map(({ sport, count, minutes }) => ({
+        label: sportName(sport),
+        value: time(minutes),
+        notes: [times(count)],
+      }))}
+    />
+  )
+}
+{
+  zoned > 0 && (
+    <section class="dash-section">
+      <h2>Heart rate zones</h2>
+      <p class="dash-note">Time during workouts. Zone 5 is the hardest.</p>
+      <dl class="dash-list dash-zones">
+        {zones.map((ms, zone) => (
+          <div>
+            <dt>Zone {zone}</dt>
+            <dd class="dash-zone-bar" aria-hidden="true">
+              <i style={`width:${((ms / longest) * 100).toFixed(1)}%`} />
+            </dd>
+            <dd>{hoursMinutes(ms)}<span>{Math.round((ms / zoned) * 100)}%</span></dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  )
+}

@@ -16,9 +16,11 @@ export function fakeWhoop({ clientId, clientSecret, cycles = [], recoveries = []
   /**
    * @type {{ codes: Map<any, string>, access: string | null, refresh: string | null, serial: number,
    *   refreshes: number, revoked: boolean, mode: string | number, withoutRefreshToken: boolean,
-   *   lastPages: (string | null)[], pagesLeft: number, tokenEpoch: string, data: Record<string, any[]> }}
+   *   body: Record<string, number> | null, lastPages: (string | null)[], pagesLeft: number, tokenEpoch: string, data: Record<string, any[]> }}
    */
   const state = {
+    /** @type {Record<string, number> | null} */
+    body: { height_meter: 1.8, weight_kilogram: 75, max_heart_rate: 190 },
     /** Collection pages it will still answer before saying 429. */
     pagesLeft: Infinity,
     /** Change it and every page token handed out before stops working. */
@@ -78,6 +80,7 @@ export function fakeWhoop({ clientId, clientSecret, cycles = [], recoveries = []
       state.access = state.refresh = null;
       return new Response(null, { status: 204 });
     }
+    if (url.pathname === '/developer/v2/user/measurement/body') return state.body ? json(state.body) : json({}, 404);
     const all = state.data[url.pathname.replace('/developer', '')];
     if (all !== undefined) {
       if (state.pagesLeft <= 0) return json({}, 429);
@@ -143,8 +146,12 @@ export function inventedHistory(count) {
         total_light_sleep_time_milli: 4 * 3_600_000,
         total_slow_wave_sleep_time_milli: 1.5 * 3_600_000,
         total_rem_sleep_time_milli: 2 * 3_600_000,
+        total_awake_time_milli: 0.5 * 3_600_000,
+        disturbance_count: 9,
       },
       sleep_performance_percentage: 90,
+      sleep_consistency_percentage: 80,
+      sleep_efficiency_percentage: 93.75,
     },
   }));
   const workouts = cycles
@@ -156,7 +163,22 @@ export function inventedHistory(count) {
       timezone_offset: '-08:00',
       sport_name: 'running',
       score_state: 'SCORED',
-      score: { strain: 8 },
+      score: {
+        strain: 8,
+        average_heart_rate: 140,
+        max_heart_rate: 171,
+        kilojoule: 2092,
+        distance_meter: 8000,
+        altitude_gain_meter: 50,
+        zone_durations: {
+          zone_zero_milli: 0,
+          zone_one_milli: 600_000,
+          zone_two_milli: 900_000,
+          zone_three_milli: 1_200_000,
+          zone_four_milli: 600_000,
+          zone_five_milli: 300_000,
+        },
+      },
     }));
   return { cycles, recoveries, sleeps, workouts };
 }

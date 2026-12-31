@@ -20,6 +20,14 @@ export const hoursMinutes = (ms: number) => {
   const minutes = Math.round(Math.abs(ms) / 60_000);
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`;
 };
+/** Both units, because WHOOP does not say which its owner uses. */
+export const distance = (m: number) => `${(m / 1000).toFixed(1)} km (${(m / 1609.344).toFixed(1)} mi)`;
+export const climb = (m: number) => `${Math.round(m)} m (${Math.round(m / 0.3048).toLocaleString('en-US')} ft)`;
+export const weight = (kg: number) => `${kg.toFixed(1)} kg (${(kg / 0.45359237).toFixed(1)} lb)`;
+export function height(m: number): string {
+  const inches = Math.round(m / 0.0254);
+  return `${Math.round(m * 100)} cm (${Math.floor(inches / 12)}′${inches % 12}″)`;
+}
 const whole = (value: number) => Math.round(value).toLocaleString('en-US');
 
 export type Metric = {
@@ -31,6 +39,8 @@ export type Metric = {
   showChange: (change: number, before: number) => string;
   /** Grows through the day, so an unfinished day says nothing yet. */
   runs?: boolean;
+  /** The highest of the days, not their average. */
+  highest?: boolean;
   /** Comes from the recovery, which is unreliable while WHOOP calibrates. */
   calibrated?: boolean;
 };
@@ -43,14 +53,18 @@ const unit = (name: string, digits = 0) => ({
   showChange: (change: number) => `${change.toFixed(digits)}${name}`,
 });
 
+/** Whole for one night, one decimal for an average that has one. */
+const short = (value: number) => String(Number(value.toFixed(1)));
+const count = { show: short, showChange: short };
+const percent = { show: (value: number) => `${Math.round(value)}%`, showChange: points };
+
 export const METRICS = {
   steps: { key: 'steps', label: 'Steps', value: (d) => d.steps, show: whole, showChange: percentChange, runs: true },
   recovery: {
     key: 'recovery',
     label: 'Recovery',
     value: (d) => d.recovery,
-    show: (value) => `${Math.round(value)}%`,
-    showChange: points,
+    ...percent,
     calibrated: true,
   },
   asleep: { key: 'asleep', label: 'Asleep', value: (d) => d.asleepMs, show: hoursMinutes, showChange: hoursMinutes },
@@ -65,10 +79,24 @@ export const METRICS = {
   },
   sleepPerformance: {
     key: 'sleepPerformance',
-    label: 'Sleep performance',
+    label: 'Performance',
     value: (d) => d.sleepPerformance,
-    show: (value) => `${Math.round(value)}%`,
-    showChange: points,
+    ...percent,
+  },
+  sleepConsistency: { key: 'sleepConsistency', label: 'Consistency', value: (d) => d.sleepConsistency, ...percent },
+  sleepEfficiency: { key: 'sleepEfficiency', label: 'Efficiency', value: (d) => d.sleepEfficiency, ...percent },
+  needed: { key: 'needed', label: 'Needed', value: (d) => d.neededMs, show: hoursMinutes, showChange: hoursMinutes },
+  debt: { key: 'debt', label: 'Sleep debt', value: (d) => d.debtMs, show: hoursMinutes, showChange: hoursMinutes },
+  awake: { key: 'awake', label: 'Awake in bed', value: (d) => d.awakeMs, show: hoursMinutes, showChange: hoursMinutes },
+  disturbances: { key: 'disturbances', label: 'Disturbances', value: (d) => d.disturbances, ...count },
+  averageHr: { key: 'averageHr', label: 'Average heart rate', value: (d) => d.averageHr, ...unit(' bpm'), runs: true },
+  highestHr: {
+    key: 'highestHr',
+    label: 'Highest heart rate',
+    value: (d) => d.highestHr,
+    ...unit(' bpm'),
+    runs: true,
+    highest: true,
   },
   kcal: { key: 'kcal', label: 'Energy', value: (d) => d.kcal, show: (v) => `${whole(v)} kcal`, showChange: percentChange, runs: true },
   respiratoryRate: {
@@ -90,7 +118,12 @@ export function average(metric: Metric, days: readonly HealthDay[], from: string
     .map(metric.value)
     .filter((value): value is number => value !== null);
   return {
-    value: values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length,
+    value:
+      values.length === 0
+        ? null
+        : metric.highest
+          ? Math.max(...values)
+          : values.reduce((sum, value) => sum + value, 0) / values.length,
     days: values.length,
     of: Math.max(0, daysBetween(from, to) + 1),
   };
@@ -116,6 +149,18 @@ function compare(metric: Metric, now: number, before: number | null): string | n
   return `${change > 0 ? '+' : '−'}${size}`;
 }
 
+type Range = { from: string; to: string };
+
+/** The part of a period that is over, and the same part of the one before. */
+export function rangesOf(period: Period, last: string): { now: Range; before: Range } {
+  const { from, to, against } = period;
+  const through = to < last ? to : last;
+  // Months differ in length, so the same day count may not exist in the last one.
+  const sameDays = addDays(against.from, daysBetween(from, through));
+  const isWhole = through === to || sameDays > against.to;
+  return { now: { from, to: through }, before: { from: against.from, to: isWhole ? against.to : sameDays } };
+}
+
 /** `days` must hold both the period and what it is compared with. */
 export function figure(metric: Metric, period: Period, days: readonly HealthDay[], today: string): Figure {
   if (period.view === 'day') {
@@ -132,14 +177,10 @@ export function figure(metric: Metric, period: Period, days: readonly HealthDay[
     };
   }
 
-  const settled = metric.runs ? addDays(today, -1) : today;
-  const through = period.to < settled ? period.to : settled;
-  const now = average(metric, days, period.from, through);
+  const range = rangesOf(period, metric.runs ? addDays(today, -1) : today);
+  const now = average(metric, days, range.now.from, range.now.to);
   if (now.value === null) return { value: null, coverage: null, change: null, soFar: false };
-  // Months differ in length, so the same day count may not exist in the last one.
-  const sameDays = addDays(period.against.from, now.of - 1);
-  const isWhole = through === period.to || sameDays > period.against.to;
-  const before = average(metric, days, period.against.from, isWhole ? period.against.to : sameDays);
+  const before = average(metric, days, range.before.from, range.before.to);
   const isFair = before.days * 2 >= before.of;
   return {
     value: metric.show(now.value),

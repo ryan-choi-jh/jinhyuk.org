@@ -17,7 +17,8 @@ import pg from 'pg';
 import { WhoopError, accessToken, authorizeUrl, connect, disconnect, whoopGet } from './client.ts';
 import { whoopConfig } from './config.ts';
 import { addDays, localDate, toDays } from './days.ts';
-import type { HealthDay, RawCycle, RawSleep } from './days.ts';
+import type { HealthDay, RawCycle, RawSleep, Workout } from './days.ts';
+import { bodyDuring, postgresBody, toBody } from './body.ts';
 import { openPool } from './db.ts';
 import { fakeWhoop, invented, inventedHistory } from './fake.mjs';
 import { VIEWS, daysBetween, isDate, monday, periodOf, slotsOf } from './period.ts';
@@ -27,8 +28,9 @@ import { open, seal } from './seal.ts';
 import { stepHistory, tally } from './steps.ts';
 import { postgresStore } from './store.ts';
 import type { Connection, ConnectionStore } from './store.ts';
-import { METRICS, average, basis, bucketOf, figure, hoursMinutes, recoveryBand, ticks } from './summary.ts';
-import { sync } from './sync.ts';
+import { METRICS, average, basis, bucketOf, climb, distance, figure, height, hoursMinutes, recoveryBand, ticks, weight } from './summary.ts';
+import { sync, syncBody } from './sync.ts';
+import { totalsOf, workoutChange } from './workouts.ts';
 
 const config = { clientId: 'client', clientSecret: 'client-secret', databaseUrl: 'unused' };
 const REDIRECT = 'https://jinhyuk-editor.vercel.app/api/admin/whoop/callback';
@@ -337,6 +339,22 @@ if (testDatabase === undefined) {
     stores.push(pool);
     return postgresStore(pool);
   });
+  await check('body measurements are written down only when they change', async () => {
+    await admin.query('drop table if exists whoop_body');
+    const pool = openPool(testDatabase);
+    stores.push(pool);
+    const store = postgresBody(pool);
+    const body = { heightM: 1.8, weightKg: 75, highestHr: null };
+    assert.deepEqual(await store.all(), []);
+    await store.save('2026-12-01', body);
+    await store.save('2026-12-02', body);
+    await store.save('2026-12-03', { ...body, weightKg: 74 });
+    await store.save('2026-12-03', { ...body, weightKg: 73.5 });
+    assert.deepEqual(
+      (await store.all()).map(({ date, weightKg }) => [date, weightKg]),
+      [['2026-12-01', 75], ['2026-12-03', 73.5]],
+    );
+  });
   await syncCases('in Postgres', async () => {
     await admin.query('drop table if exists whoop_record, whoop_sync');
     const pool = openPool(testDatabase);
@@ -470,6 +488,27 @@ console.log('\nDays');
   });
 }
 
+await check('WHOOP’s sleep, heart rate, nap and workout details reach the day', () => {
+  const { cycles, recoveries, sleeps, workouts } = inventedHistory(1);
+  const night = sleeps[0] as RawSleep;
+  const nap = { ...night, id: 'nap', nap: true };
+  const [only] = toDays({ cycles, recoveries, sleeps: [night, nap], workouts } as unknown as Parameters<typeof toDays>[0]);
+  const HOUR = 3_600_000;
+  assert.deepEqual(
+    [only?.awakeMs, only?.disturbances, only?.sleepConsistency, only?.sleepEfficiency, only?.debtMs],
+    [0.5 * HOUR, 9, 80, 93.75, null],
+  );
+  assert.deepEqual([only?.averageHr, only?.highestHr, only?.naps, only?.napMs], [70, 150, 1, 7.5 * HOUR]);
+  const { kcal, ...rest } = only?.workouts[0] as Workout;
+  assert.equal(kcal, 500);
+  assert.deepEqual(rest, {
+    sport: 'running', start: '17:00', minutes: 60, strain: 8, averageHr: 140, highestHr: 171,
+    distanceM: 8000, climbM: 50, zonesMs: [0, 600_000, 900_000, 1_200_000, 600_000, 300_000],
+  });
+  const unscored = toDays({ cycles, recoveries, sleeps, workouts: [{ ...workouts[0], score_state: 'PENDING_SCORE' }] } as unknown as Parameters<typeof toDays>[0]);
+  assert.deepEqual([unscored[0]?.workouts[0]?.zonesMs, unscored[0]?.workouts[0]?.kcal], [null, null]);
+});
+
 console.log('\nPeriods');
 await check('a week is Monday to Sunday, across a year end and a leap day', () => {
   assert.equal(monday('2026-12-28'), '2026-12-28');
@@ -532,7 +571,13 @@ console.log('\nFigures');
     date: '', steps: null, strain: null, kcal: null, naps: 0, workouts: [], partial: false,
     recovery: null, calibrating: false, hrvMs: null, restingHr: null, spo2: null, skinTempC: null,
     asleepMs: null, deepMs: null, remMs: null, lightMs: null, neededMs: null, sleepPerformance: null, respiratoryRate: null,
+    debtMs: null, awakeMs: null, disturbances: null, sleepConsistency: null, sleepEfficiency: null,
+    averageHr: null, highestHr: null, napMs: 0,
   };
+  const workout = (sport: string, minutes: number, more: Partial<Workout> = {}): Workout => ({
+    sport, start: '07:00', minutes, strain: null, averageHr: null, highestHr: null,
+    kcal: null, distanceM: null, climbM: null, zonesMs: null, ...more,
+  });
   const day = (date: string, more: Partial<HealthDay>): HealthDay => ({ ...blank, date, ...more });
   const WEDNESDAY = '2026-12-30';
   const week = periodOf('week', WEDNESDAY, WEDNESDAY);
@@ -614,7 +659,7 @@ console.log('\nFigures');
     const [week1] = slotsOf(periodOf('quarter', '2026-10-01', '2030-01-01')); // Oct 1 to 4
     const some = [
       day('2026-09-30', { steps: 99_999 }),
-      day('2026-10-01', { steps: 1000, recovery: 70, workouts: [{ sport: 'run', start: '', minutes: 1, strain: 1 }] }),
+      day('2026-10-01', { steps: 1000, recovery: 70, workouts: [workout('run', 1)] }),
       day('2026-10-03', { steps: 2000, recovery: 20 }),
       day('2026-10-04', { steps: 5, recovery: 40, partial: true }),
       day('2026-10-05', { steps: 99_999 }),
@@ -623,6 +668,43 @@ console.log('\nFigures');
     assert.equal(bucket.steps, 1500);
     assert.equal(bucket.recovery, (70 + 20 + 40) / 3);
     assert.deepEqual([bucket.bands, bucket.workouts, bucket.running], [{ green: 1, yellow: 1, red: 1 }, ['run'], true]);
+  });
+  await check('the highest heart rate of a period is its highest, not an average', () => {
+    const some = [day('2026-12-21', { highestHr: 150 }), day('2026-12-22', { highestHr: 180 })];
+    assert.equal(average(METRICS.highestHr, some, '2026-12-21', '2026-12-27').value, 180);
+  });
+  await check('workouts add up, and what a sport does not have stays missing', () => {
+    const totals = totalsOf([
+      day('2026-12-21', { workouts: [workout('run', 30, { distanceM: 5000, highestHr: 170, zonesMs: [0, 1, 2, 3, 4, 5] })] }),
+      day('2026-12-22', { workouts: [workout('yoga', 50, { highestHr: 120 }), workout('run', 40, { distanceM: 7000, zonesMs: [1, 1, 1, 1, 1, 1] })] }),
+    ]);
+    assert.deepEqual(totals, {
+      count: 3, minutes: 120, kcal: null, distanceM: 12_000, climbM: null, highestHr: 170, zonesMs: [1, 2, 3, 4, 5, 6],
+      sports: [{ sport: 'run', count: 2, minutes: 70 }, { sport: 'yoga', count: 1, minutes: 50 }],
+    });
+    assert.equal(totalsOf([day('2026-12-21', {})]).count, 0);
+  });
+  await check('a running week compares workouts with the same days, and only if those are saved', () => {
+    const now = [day('2026-12-28', { workouts: [workout('run', 30)] }), day('2026-12-29', {}), day(WEDNESDAY, {})];
+    const before = ['21', '22', '23', '24', '25'].map((d) => day(`2026-12-${d}`, { workouts: [workout('run', 20)] }));
+    assert.deepEqual(workoutChange(week, [...before, ...now], WEDNESDAY), { count: '−2', time: '−30m' }); // 1 and 30 against 3 and 60
+    assert.equal(workoutChange(week, [...before.slice(0, 1), ...now], WEDNESDAY), null);
+  });
+  await check('body measurements stand until the next change', () => {
+    const entry = (date: string, weightKg: number) => ({ date, weightKg, heightM: 1.8, highestHr: 190 });
+    const entries = [entry('2026-12-10', 75), entry('2026-12-20', 74)];
+    assert.equal(bodyDuring(entries, '2026-11-01', '2026-11-30'), null);
+    assert.deepEqual(bodyDuring(entries, '2026-12-01', '2026-12-31'), { body: entries[1], weightBefore: 75 });
+    assert.deepEqual(bodyDuring(entries, '2027-01-01', '2027-01-31'), { body: entries[1], weightBefore: null });
+    assert.deepEqual(toBody({ height_meter: 1.8, weight_kilogram: 0 }), { heightM: 1.8, weightKg: null, highestHr: null });
+    assert.equal(toBody({}), null);
+    assert.equal(toBody(null), null);
+  });
+  await check('both units are right', () => {
+    assert.equal(distance(10_000), '10.0 km (6.2 mi)');
+    assert.equal(climb(100), '100 m (328 ft)');
+    assert.equal(weight(75), '75.0 kg (165.3 lb)');
+    assert.equal(height(1.8288), '183 cm (6′0″)');
   });
   await check('durations, bands and axes round the way they read', () => {
     assert.deepEqual([hoursMinutes(3_599_000), hoursMinutes(59.4 * 60_000), hoursMinutes(0)], ['1h 00m', '59m', '0m']);

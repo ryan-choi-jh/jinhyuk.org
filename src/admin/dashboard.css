@@ -511,8 +511,45 @@ span.dash-arrow {
   margin: 0;
 }
 
-.dash-sport::first-letter {
-  text-transform: uppercase;
+.dash-groups {
+  columns: 400px 2;
+  column-gap: 48px;
+}
+
+.dash-groups .dash-section {
+  break-inside: avoid;
+  margin: 0;
+  padding-top: 40px;
+}
+
+.admin-main .dash-note {
+  margin: 0;
+  font-size: 14px;
+}
+
+.dash-zones > div {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+.dash-zones dt {
+  flex: 0 0 56px;
+}
+
+.dash-zones dd:last-child {
+  flex: 0 0 112px;
+  text-align: right;
+}
+
+.dash-zone-bar {
+  flex: 1;
+}
+
+.dash-zone-bar i {
+  display: block;
+  height: 8px;
+  border-radius: 0 4px 4px 0;
+  background: var(--chart-strain);
 }
 
 .dash-stages {
