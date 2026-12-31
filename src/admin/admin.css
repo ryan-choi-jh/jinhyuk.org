@@ -19,11 +19,28 @@
   min-height: 80px;
 }
 
+.admin-tools {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+/* The toggle keeps the site's size, and a finger gets more room than it shows. */
+.admin .theme-toggle button {
+  position: relative;
+}
+
+.admin .theme-toggle button::after {
+  position: absolute;
+  inset: -11px -2px;
+  content: '';
+}
+
 .admin-bar form {
   margin: 0;
 }
 
-.admin-bar button {
+.admin-bar form button {
   /* 44px, so it is comfortable to press on a phone. */
   min-height: 44px;
   padding: 0;
@@ -34,7 +51,7 @@
   cursor: pointer;
 }
 
-.admin-bar button:hover {
+.admin-bar form button:hover {
   color: var(--ink);
 }
 

@@ -11,6 +11,8 @@
  */
 import '../styles/global.css';
 import './admin.css';
+import { THEME_ICONS, themeIconArt } from '../cms/site-icons.ts';
+import site from '../content/data/site.json';
 import themeScript from './theme.js?url&no-inline';
 import { ADMIN_ROOT } from './routes.mjs';
 
@@ -24,7 +26,7 @@ const { title, owner } = Astro.props;
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme-initial={site.themeToggle.initial}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -43,13 +45,35 @@ const { title, owner } = Astro.props;
   <body class="admin">
     <header class="admin-bar">
       <a class="wordmark" href={ADMIN_ROOT}>Admin</a>
-      {
-        owner !== undefined && (
-          <form method="post" action="/api/admin/signout">
-            <button type="submit">Sign out</button>
-          </form>
-        )
-      }
+      <div class="admin-tools">
+        {
+          owner !== undefined && (
+            <form method="post" action="/api/admin/signout">
+              <button type="submit">Sign out</button>
+            </form>
+          )
+        }
+        <div class="theme-toggle" role="group" aria-label="Color theme">
+          {
+            THEME_ICONS.map((key) => {
+              const art = themeIconArt(key);
+              return (
+                <button type="button" data-theme-set={key} aria-label={art.label}>
+                  <svg viewBox={art.viewBox} aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2">
+                    {art.parts.map((part) =>
+                      part.shape === 'circle' ? (
+                        <circle cx={part.cx} cy={part.cy} r={part.r} />
+                      ) : (
+                        <path d={part.d} stroke-linecap={part.linecap} stroke-linejoin={part.linejoin} />
+                      ),
+                    )}
+                  </svg>
+                </button>
+              );
+            })
+          }
+        </div>
+      </div>
     </header>
     <main class="admin-main">
       <slot />
