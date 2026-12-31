@@ -165,7 +165,7 @@ span.dash-arrow {
 }
 
 .chart-group > .chart h2 {
-  line-height: 46px;
+  line-height: 32px;
 }
 
 /* The choice shows one form of each chart and hides the other. */
@@ -178,9 +178,9 @@ span.dash-arrow {
   display: flex;
   width: fit-content;
   margin: 0 0 16px auto;
-  padding: 3px;
+  padding: 2px;
   border: 1px solid var(--rule);
-  border-radius: 8px;
+  border-radius: 7px;
 }
 
 .chart-style legend {
@@ -194,15 +194,16 @@ span.dash-arrow {
 .chart-style label {
   position: relative;
   color: var(--muted);
-  font-size: 14px;
+  font-size: 13px;
   cursor: pointer;
 }
 
 .chart-style input {
+  /* Taller than it looks, so a finger can hit it. */
   position: absolute;
-  inset: 0;
+  inset: -9px 0;
   width: 100%;
-  height: 100%;
+  height: calc(100% + 18px);
   margin: 0;
   opacity: 0;
   cursor: pointer;
@@ -210,9 +211,9 @@ span.dash-arrow {
 
 .chart-style span {
   display: block;
-  padding: 0 14px;
+  padding: 0 10px;
   border-radius: 5px;
-  line-height: 38px;
+  line-height: 26px;
 }
 
 .chart-style input:checked + span {

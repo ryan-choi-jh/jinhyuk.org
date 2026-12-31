@@ -13,7 +13,7 @@ interface Props {
 const { name, label } = Astro.props;
 const cookie = `chart-${name}`;
 const chosen = Astro.cookies.get(cookie)?.value === 'line' ? 'line' : 'bar';
-const STYLES = [['bar', 'Bars'], ['line', 'Lines']] as const;
+const STYLES = [['bar', 'Bar'], ['line', 'Line']] as const;
 ---
 
 <div class="chart-group">
