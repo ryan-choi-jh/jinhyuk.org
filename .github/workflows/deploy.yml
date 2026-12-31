@@ -5,7 +5,7 @@ on:
   # anything edited on github.com.
   push:
     branches: [main]
-    # Except a push that only touches working copies.
+    # Except a push that only touches working copies or the private admin.
     #
     # Saving a draft in the CMS is a commit, and the site build ignores
     # src/content/drafts/ entirely (src/lib/site-content.ts reads
@@ -19,8 +19,12 @@ on:
     # draft in one commit, so it touches src/content/pages/** too and still
     # builds. Uploads land in public/media/ and still build, because the file
     # has to reach the site.
+    #
+    # src/admin/ is the private admin. It ships only in the editor build on
+    # Vercel, and src/admin/verify-build.mjs proves none of it is in this one.
     paths-ignore:
       - 'src/content/drafts/**'
+      - 'src/admin/**'
   # Also lets you re-run a deploy by hand from the Actions tab.
   workflow_dispatch:
 
