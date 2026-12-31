@@ -1,0 +1,74 @@
+---
+/** GET /admin/health/steps. How far back WHOOP's steps go. Saves nothing. */
+export const prerender = false;
+
+import AdminLayout from '../AdminLayout.astro';
+import { ownerOf } from '../server/gate.ts';
+import { WhoopError } from '../whoop/client.ts';
+import type { WhoopProblem } from '../whoop/client.ts';
+import { HEALTH_PATH, whoopConfig } from '../whoop/config.ts';
+import { stepHistory } from '../whoop/steps.ts';
+import type { StepHistory } from '../whoop/steps.ts';
+import { storeFor } from '../whoop/store.ts';
+
+const owner = ownerOf(Astro.locals);
+
+const PROBLEMS: Record<WhoopProblem, string> = {
+  'not-connected': 'WHOOP is not connected yet.',
+  reconnect: 'WHOOP needs you to sign in again.',
+  refused: 'WHOOP did not allow this app to read your cycles.',
+  'no-refresh-token': 'WHOOP needs you to sign in again.',
+  'rate-limited': 'WHOOP asked for a pause. Try again in a minute.',
+  unavailable: 'WHOOP did not answer. Try again in a few minutes.',
+};
+
+const asked = Astro.url.searchParams.get('before');
+const before = asked !== null && !Number.isNaN(Date.parse(asked)) ? new Date(asked).toISOString() : undefined;
+
+let history: StepHistory | null = null;
+let problem = PROBLEMS['not-connected'];
+const settings = whoopConfig();
+if ('config' in settings) {
+  try {
+    history = await stepHistory(settings.config, storeFor(settings.config.databaseUrl), { before });
+  } catch (error) {
+    problem = error instanceof WhoopError ? PROBLEMS[error.problem] : 'The database could not be reached.';
+    console.error('Step history failed:', error instanceof WhoopError ? error.message : 'database');
+  }
+}
+---
+
+<AdminLayout title="Step history" owner={owner}>
+  <h1>Step history</h1>
+  {
+    history === null ? (
+      <p>{problem}</p>
+    ) : (
+      <>
+        <p>
+          {history.firstWithSteps === null
+            ? 'WHOOP returned no steps for these dates.'
+            : `The earliest day with steps here is ${history.firstWithSteps}.`}
+          {' '}Nothing on this page is saved.
+        </p>
+        <table class="admin-table">
+          <thead>
+            <tr><th scope="col">Month</th><th scope="col">Days recorded</th><th scope="col">Days with steps</th></tr>
+          </thead>
+          <tbody>
+            {history.months.map((entry) => (
+              <tr><th scope="row">{entry.month}</th><td>{entry.cycles}</td><td>{entry.withSteps}</td></tr>
+            ))}
+          </tbody>
+        </table>
+        {history.continueBefore !== null && (
+          <p>
+            There is more.{' '}
+            <a href={`/admin/health/steps?before=${encodeURIComponent(history.continueBefore)}`}>Show older dates</a>
+          </p>
+        )}
+      </>
+    )
+  }
+  <p><a href={HEALTH_PATH}>Back to Health</a></p>
+</AdminLayout>

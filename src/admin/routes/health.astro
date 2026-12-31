@@ -4,14 +4,81 @@ export const prerender = false;
 
 import AdminLayout from '../AdminLayout.astro';
 import { ownerOf } from '../server/gate.ts';
+import { SCOPES, whoopConfig } from '../whoop/config.ts';
+import { storeFor } from '../whoop/store.ts';
+import type { Connection } from '../whoop/store.ts';
 
 const owner = ownerOf(Astro.locals);
+
+const OUTCOMES: Record<string, string> = {
+  connected: 'WHOOP is connected.',
+  declined: 'You chose not to give access, so nothing was connected.',
+  expired: 'That sign-in took too long or was opened twice. Please try again.',
+  refused: 'WHOOP refused the sign-in. Check the client ID, the client secret and the redirect URL.',
+  'no-refresh-token': 'WHOOP did not allow lasting access. Check that the app may use the offline scope.',
+  database: 'The database could not be reached, so nothing was changed.',
+  failed: 'That did not work. Please try again in a few minutes.',
+  disconnected: 'WHOOP is disconnected, and WHOOP has removed this app’s access.',
+  forgotten:
+    'The connection was deleted here, but WHOOP did not confirm it. To be sure, remove this app’s access in your WHOOP account.',
+};
+const asked = Astro.url.searchParams.get('whoop') ?? '';
+const notice = Object.hasOwn(OUTCOMES, asked) ? OUTCOMES[asked] : undefined;
+
+const settings = whoopConfig();
+let connection: Connection | null = null;
+let databaseDown = false;
+if ('config' in settings) {
+  try {
+    connection = await storeFor(settings.config.databaseUrl).read();
+  } catch {
+    databaseDown = true;
+    console.error('Health page: the database could not be read');
+  }
+}
+const granted = connection?.scopes.split(' ') ?? [];
+const notGranted = SCOPES.filter((scope) => !granted.includes(scope));
 ---
 
 <AdminLayout title="Health" owner={owner}>
   <h1>Health</h1>
+  {notice && <p class="admin-notice" role="status">{notice}</p>}
   <section class="admin-empty">
-    <p>WHOOP is not connected yet.</p>
-    <p>Your steps, recovery, sleep and strain will appear here once it is.</p>
+    {
+      'missing' in settings ? (
+        <>
+          <p>WHOOP is not set up yet. These settings are missing in Vercel:</p>
+          <ul>{settings.missing.map((name) => <li><code>{name}</code></li>)}</ul>
+          <p>Add them for Production, then redeploy.</p>
+        </>
+      ) : databaseDown ? (
+        <p>The database could not be reached. Try again in a minute.</p>
+      ) : connection === null ? (
+        <>
+          <p>WHOOP is not connected yet.</p>
+          <a class="admin-button" href="/api/admin/whoop/login">Connect WHOOP</a>
+        </>
+      ) : connection.status === 'broken' ? (
+        <>
+          <p>WHOOP needs you to sign in again.</p>
+          <a class="admin-button" href="/api/admin/whoop/login">Reconnect WHOOP</a>
+        </>
+      ) : (
+        <>
+          <p>WHOOP is connected. No health data has been saved yet.</p>
+          {notGranted.length > 0 && (
+            <p>WHOOP did not grant: {notGranted.join(', ')}. Reconnect to add them.</p>
+          )}
+          <a class="admin-button" href="/admin/health/steps">Check step history</a>
+        </>
+      )
+    }
   </section>
+  {
+    connection !== null && (
+      <form class="admin-quiet" method="post" action="/api/admin/whoop/disconnect">
+        <button type="submit">Disconnect WHOOP</button>
+      </form>
+    )
+  }
 </AdminLayout>

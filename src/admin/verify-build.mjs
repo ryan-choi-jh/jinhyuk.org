@@ -23,6 +23,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ADMIN_HOST, ADMIN_ROUTES } from './routes.mjs';
+import { fakeWhoop, invented } from './whoop/fake.mjs';
 
 const REPO = fileURLToPath(new URL('../../', import.meta.url));
 const ASTRO = path.join(REPO, 'node_modules/astro/astro.js');
@@ -59,9 +60,13 @@ console.log('\nThe editor build, as Vercel runs it');
 build([], { PUBLIC_EDITOR_BUILD: '1' });
 
 process.env.KEYSTATIC_GITHUB_CLIENT_SECRET = 'stand-in';
+for (const name of ['WHOOP_CLIENT_ID', 'WHOOP_CLIENT_SECRET', 'DATABASE_URL']) delete process.env[name];
+const whoop = fakeWhoop({ clientId: 'client', clientSecret: 'client-secret', cycles: invented(60, 40) });
 const people = { 'owner-token': 'ryan-choi-jh', 'other-token': 'someone-else' };
 globalThis.fetch = async (input, init) => {
   const url = String(input);
+  const fromWhoop = await whoop.handle(input, init);
+  if (fromWhoop !== null) return fromWhoop;
   if (url === 'https://github.com/login/oauth/access_token') {
     return Response.json({ access_token: JSON.parse(init.body).code });
   }
@@ -108,7 +113,19 @@ function ask(target, { method = 'GET', cookie, headers = {}, host = ADMIN_HOST }
 
 const as = (token) => `cms-gh-token=${token}`;
 const OWNER_PAGE = /Sign out/;
-const owned = ADMIN_ROUTES.filter((route) => route.protection === 'owner').map((route) => route.pattern);
+const everyOwned = ADMIN_ROUTES.filter((route) => route.protection === 'owner').map((route) => route.pattern);
+const owned = everyOwned.filter((route) => !route.startsWith('/api/'));
+
+for (const route of everyOwned.filter((pattern) => pattern.startsWith('/api/'))) {
+  await check(`${route}: signed out, forged and wrong account are refused`, async () => {
+    const method = route.endsWith('/disconnect') ? 'POST' : 'GET';
+    for (const [cookie, status] of [[undefined, 401], [as('forged'), 401], [as('other-token'), 403]]) {
+      const answer = await ask(route, { method, cookie, headers: { origin: ORIGIN } });
+      assert.equal(answer.status, status);
+      assert.equal(answer.headers.location, undefined);
+    }
+  });
+}
 
 for (const page of owned) {
   await check(`${page}: signed out, forged and wrong account get nothing`, async () => {
@@ -195,6 +212,64 @@ await check('the CMS still answers on its own address', async () => {
   assert.match(cms.body, /Sign in to edit/);
   assert.equal(cms.headers['x-robots-tag'], undefined);
 });
+
+await check('health says which settings are missing, and connecting waits for them', async () => {
+  const page = await ask('/admin/health', { cookie: as('owner-token') });
+  for (const name of ['WHOOP_CLIENT_ID', 'WHOOP_CLIENT_SECRET', 'DATABASE_URL']) assert.ok(page.body.includes(name));
+  const login = await ask('/api/admin/whoop/login', { cookie: as('owner-token') });
+  assert.equal(login.headers.location, '/admin/health');
+});
+
+process.env.WHOOP_CLIENT_ID = 'client';
+process.env.WHOOP_CLIENT_SECRET = 'client-secret';
+process.env.DATABASE_URL = 'postgres://nobody:db-password@127.0.0.1:1/none';
+await check('a database that is down is a sentence, not a crash or a password', async () => {
+  const page = await ask('/admin/health', { cookie: as('owner-token') });
+  assert.equal(page.status, 200);
+  assert.match(page.body, /database could not be reached/);
+  assert.doesNotMatch(page.body, /db-password/);
+});
+
+if (process.env.TEST_DATABASE_URL === undefined) {
+  console.log('  SKIPPED  connecting to WHOOP from start to finish: TEST_DATABASE_URL is not set');
+} else {
+  process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+  await check('connecting to WHOOP, the step check and disconnecting, start to finish', async () => {
+    const host = 'jinhyuk-editor.vercel.app';
+    const session = as('owner-token');
+    const login = await ask('/api/admin/whoop/login', { host, cookie: session });
+    const away = new URL(login.headers.location);
+    assert.equal(away.origin, 'https://api.prod.whoop.com');
+    const redirect = `https://${host}/api/admin/whoop/callback`;
+    assert.equal(away.searchParams.get('redirect_uri'), redirect);
+    const [stateCookie] = login.headers['set-cookie'];
+    assert.match(stateCookie, /HttpOnly/i);
+    assert.match(stateCookie, /SameSite=Lax/i);
+    const cookie = `${session}; ${stateCookie.split(';')[0]}`;
+    const state = away.searchParams.get('state');
+
+    whoop.state.codes.set('code', redirect);
+    const callback = (query, jar = cookie) => ask(`/api/admin/whoop/callback?${query}`, { host, cookie: jar });
+    assert.match((await callback('code=code&state=wrong')).headers.location, /whoop=expired$/);
+    assert.match((await callback(`code=code&state=${state}`, session)).headers.location, /whoop=expired$/);
+    assert.match((await callback(`error=access_denied&state=${state}`)).headers.location, /whoop=declined$/);
+    assert.match((await callback(`code=code&state=${state}`)).headers.location, /whoop=connected$/);
+
+    const health = await ask('/admin/health?whoop=connected', { host, cookie: session });
+    assert.match(health.body, /Check step history/);
+    assert.doesNotMatch(health.body, /access-1|refresh-1|client-secret/);
+    const odd = await ask('/admin/health?whoop=constructor', { host, cookie: session });
+    assert.doesNotMatch(odd.body, /admin-notice" role/);
+    const steps = await ask('/admin/health/steps', { host, cookie: session });
+    assert.match(steps.body, /earliest day with steps here is 2026-11-20/);
+
+    const headers = { origin: `https://${host}` };
+    const off = await ask('/api/admin/whoop/disconnect', { host, cookie: session, method: 'POST', headers });
+    assert.match(off.headers.location, /whoop=disconnected$/);
+    assert.ok(whoop.state.revoked);
+    assert.match((await ask('/admin/health', { host, cookie: session })).body, /Connect WHOOP/);
+  });
+}
 
 server.close();
 

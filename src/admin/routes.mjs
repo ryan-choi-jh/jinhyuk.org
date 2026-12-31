@@ -28,6 +28,10 @@ export const SIGN_IN_PATH = '/admin/sign-in';
 export const ADMIN_ROUTES = [
   { pattern: ADMIN_ROOT, entrypoint: './src/admin/routes/index.astro', protection: 'owner' },
   { pattern: '/admin/health', entrypoint: './src/admin/routes/health.astro', protection: 'owner' },
+  { pattern: '/admin/health/steps', entrypoint: './src/admin/routes/health-steps.astro', protection: 'owner' },
+  { pattern: '/api/admin/whoop/login', entrypoint: './src/admin/routes/whoop-login.ts', protection: 'owner' },
+  { pattern: '/api/admin/whoop/callback', entrypoint: './src/admin/routes/whoop-callback.ts', protection: 'owner' },
+  { pattern: '/api/admin/whoop/disconnect', entrypoint: './src/admin/routes/whoop-disconnect.ts', protection: 'owner' },
   { pattern: SIGN_IN_PATH, entrypoint: './src/admin/routes/sign-in.astro', protection: 'public' },
   // Public because signing out must work when the session is already dead.
   // The gate still refuses a POST that came from another site.

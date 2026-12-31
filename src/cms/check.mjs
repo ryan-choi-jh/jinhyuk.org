@@ -55,6 +55,7 @@ const OFFLINE = [
   ['body size', 'src/cms/styles/verify-type-scale.ts'],
   ['server', 'src/cms/server/verify.ts', ['--offline']],
   ['admin gate', 'src/admin/verify.ts'],
+  ['whoop connection', 'src/admin/whoop/verify.ts'],
 ];
 
 /**
