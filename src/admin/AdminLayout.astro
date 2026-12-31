@@ -38,6 +38,7 @@ const { title, owner } = Astro.props;
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Sarina&family=Bricolage+Grotesque:opsz,wght@12..96,500&family=Inter:wght@300;400;600&display=swap"
     />
+    <slot name="head" />
   </head>
   <body class="admin">
     <header class="admin-bar">

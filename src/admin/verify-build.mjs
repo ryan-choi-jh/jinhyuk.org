@@ -214,20 +214,22 @@ await check('the CMS still answers on its own address', async () => {
 });
 
 await check('health says which settings are missing, and connecting waits for them', async () => {
-  const page = await ask('/admin/health', { cookie: as('owner-token') });
+  const page = await ask('/admin/health/connection', { cookie: as('owner-token') });
   for (const name of ['WHOOP_CLIENT_ID', 'WHOOP_CLIENT_SECRET', 'DATABASE_URL']) assert.ok(page.body.includes(name));
   const login = await ask('/api/admin/whoop/login', { cookie: as('owner-token') });
-  assert.equal(login.headers.location, '/admin/health');
+  assert.equal(login.headers.location, '/admin/health/connection');
 });
 
 process.env.WHOOP_CLIENT_ID = 'client';
 process.env.WHOOP_CLIENT_SECRET = 'client-secret';
 process.env.DATABASE_URL = 'postgres://nobody:db-password@127.0.0.1:1/none';
 await check('a database that is down is a sentence, not a crash or a password', async () => {
-  const page = await ask('/admin/health', { cookie: as('owner-token') });
-  assert.equal(page.status, 200);
-  assert.match(page.body, /database could not be reached/);
-  assert.doesNotMatch(page.body, /db-password/);
+  for (const address of ['/admin/health', '/admin/health/connection', '/admin/health/days']) {
+    const page = await ask(address, { cookie: as('owner-token') });
+    assert.equal(page.status, 200);
+    assert.match(page.body, /database could not be reached/);
+    assert.doesNotMatch(page.body, /db-password/);
+  }
 });
 
 if (process.env.TEST_DATABASE_URL === undefined) {
@@ -255,29 +257,66 @@ if (process.env.TEST_DATABASE_URL === undefined) {
     assert.match((await callback(`error=access_denied&state=${state}`)).headers.location, /whoop=declined$/);
     assert.match((await callback(`code=code&state=${state}`)).headers.location, /whoop=connected$/);
 
-    const health = await ask('/admin/health?whoop=connected', { host, cookie: session });
+    const health = await ask('/admin/health/connection?whoop=connected', { host, cookie: session });
     assert.match(health.body, /Import my history/);
     assert.doesNotMatch(health.body, /access-1|refresh-1|client-secret/);
-    const odd = await ask('/admin/health?whoop=constructor', { host, cookie: session });
+    const odd = await ask('/admin/health/connection?whoop=constructor', { host, cookie: session });
     assert.doesNotMatch(odd.body, /admin-notice" role/);
     const steps = await ask('/admin/health/steps', { host, cookie: session });
     assert.match(steps.body, /earliest day with steps here is 2026-10-31/);
+
+    assert.match((await ask('/admin/health', { host, cookie: session })).body, /not fully saved yet/);
 
     const headers = { origin: `https://${host}` };
     const post = (path) => ask(path, { host, cookie: session, method: 'POST', headers });
     assert.match((await post('/api/admin/health/sync')).headers.location, /whoop=synced$/);
     assert.match((await post('/api/admin/health/sync')).headers.location, /whoop=synced$/);
-    const saved = await ask('/admin/health', { host, cookie: session });
+    const saved = await ask('/admin/health/connection', { host, cookie: session });
     assert.match(saved.body, /whole WHOOP history is saved/);
     assert.match(saved.body, /Workouts<\/th><td[^>]*>20</);
     const days = await ask('/admin/health/days?to=2026-12-29', { host, cookie: session });
     const [row] = days.body.match(/<tr[^>]*>(?:(?!<\/tr>)[\s\S])*2026-12-29[\s\S]*?<\/tr>/);
     const cells = [...row.matchAll(/<td[^>]*>([^<]*)</g)].map((match) => match[1]);
     assert.deepEqual(cells, ['5,001', '60%', '48', '55', '7:30', '90%', '11.0', '2,000', '–', '–']);
+
+    // Worked out by hand from fake.mjs: seven days of 5,003 to 5,009 steps, and
+    // strain of 13, 14, 10, 11, 12, 13 and 14.
+    const read = async (address) => {
+      const page = await ask(address, { host, cookie: session });
+      assert.equal(page.status, 200);
+      return page.body.replace(/<(style|script)[\s\S]*?<\/\1>|<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+    };
+    const week = await read('/admin/health?view=week&date=2026-12-23');
+    for (const words of [
+      'Dec 21 – Dec 27, 2026',
+      'Steps 5,006 No change 7 of 7 days',
+      'Recovery 60%',
+      'Asleep 7h 30m',
+      'Strain 12.4',
+    ]) {
+      assert.ok(week.includes(words), `missing: ${words}`);
+    }
+    const day = await read('/admin/health?view=day&date=2026-12-27');
+    for (const words of ['Sunday, December 27, 2026', 'Steps 5,003', 'Deep 1h 30m 20%', 'running 17:00']) {
+      assert.ok(day.includes(words), `missing: ${words}`);
+    }
+    assert.match(day, /60% Yellow/);
+    for (const odd of ['?view=year', '?date=2026-02-30', '?view=day&date=9999-01-01', '?date=2020-01-01', '?date=%00']) {
+      assert.match(await read(`/admin/health${odd}`), /Steps/, odd);
+    }
+    // Just imported, so opening it must not start another update.
+    assert.doesNotMatch((await ask('/admin/health', { host, cookie: session })).body, /refresh[^"]*\.js/);
+    const accept = { ...headers, accept: 'application/json' };
+    const quiet = await ask('/api/admin/health/sync', { host, cookie: session, method: 'POST', headers: accept });
+    assert.deepEqual(JSON.parse(quiet.body), { outcome: 'synced' });
+
     const off = await ask('/api/admin/whoop/disconnect', { host, cookie: session, method: 'POST', headers });
     assert.match(off.headers.location, /whoop=disconnected$/);
     assert.ok(whoop.state.revoked);
-    assert.match((await ask('/admin/health', { host, cookie: session })).body, /Connect WHOOP/);
+    const kept = await read('/admin/health?view=week&date=2026-12-23');
+    assert.match(kept, /WHOOP is disconnected/);
+    assert.match(kept, /5,006/);
+    assert.match((await ask('/admin/health/connection', { host, cookie: session })).body, /Connect WHOOP/);
   });
 }
 

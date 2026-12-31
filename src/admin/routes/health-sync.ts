@@ -1,16 +1,20 @@
-/** POST /api/admin/health/sync  ->  303 to the health page. Imports, or updates. */
+/**
+ * POST /api/admin/health/sync  ->  303 to the connection page. Imports, or updates.
+ *
+ * Asked for JSON, as ../refresh.js does, it answers { outcome } instead.
+ */
 
 import type { APIRoute } from 'astro';
 
 import { ownerOf } from '../server/gate.ts';
 import { WhoopError } from '../whoop/client.ts';
-import { HEALTH_PATH, whoopConfig } from '../whoop/config.ts';
+import { CONNECTION_PATH, whoopConfig } from '../whoop/config.ts';
 import { storesFor } from '../whoop/store.ts';
 import { sync } from '../whoop/sync.ts';
 
 export const prerender = false;
 
-export const POST: APIRoute = async ({ locals }) => {
+export const POST: APIRoute = async ({ locals, request }) => {
   ownerOf(locals);
   let outcome = 'failed';
   const settings = whoopConfig();
@@ -25,5 +29,6 @@ export const POST: APIRoute = async ({ locals }) => {
       else outcome = error.problem === 'rate-limited' ? 'paused' : 'sync-failed';
     }
   }
-  return new Response(null, { status: 303, headers: { Location: `${HEALTH_PATH}?whoop=${outcome}` } });
+  if (request.headers.get('accept') === 'application/json') return Response.json({ outcome });
+  return new Response(null, { status: 303, headers: { Location: `${CONNECTION_PATH}?whoop=${outcome}` } });
 };

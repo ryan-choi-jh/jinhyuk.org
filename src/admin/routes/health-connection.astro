@@ -1,0 +1,131 @@
+---
+/** GET /admin/health/connection. WHOOP's connection and the import. The owner only: see ../server/gate.ts. */
+export const prerender = false;
+
+import AdminLayout from '../AdminLayout.astro';
+import { ownerOf } from '../server/gate.ts';
+import { SCOPES, whoopConfig } from '../whoop/config.ts';
+import { storesFor } from '../whoop/store.ts';
+import type { Connection } from '../whoop/store.ts';
+import { KINDS } from '../whoop/records.ts';
+import { syncedAgo } from '../whoop/status.ts';
+import type { Kind, SyncState } from '../whoop/records.ts';
+
+const owner = ownerOf(Astro.locals);
+
+const OUTCOMES: Record<string, string> = {
+  connected: 'WHOOP is connected.',
+  declined: 'You chose not to give access, so nothing was connected.',
+  expired: 'That sign-in took too long or was opened twice. Please try again.',
+  refused: 'WHOOP refused the sign-in. Check the client ID, the client secret and the redirect URL.',
+  'no-refresh-token': 'WHOOP did not allow lasting access. Check that the app may use the offline scope.',
+  database: 'The database could not be reached, so nothing was changed.',
+  failed: 'That did not work. Please try again in a few minutes.',
+  synced: 'Everything is up to date.',
+  more: 'Part of your history is saved. Press the button again to carry on.',
+  paused: 'WHOOP asked for a pause. What was read is saved. Carry on in a minute.',
+  'sync-failed': 'WHOOP stopped answering. What was read is saved. Try again in a few minutes.',
+  disconnected: 'WHOOP is disconnected, and WHOOP has removed this app’s access.',
+  forgotten:
+    'The connection was deleted here, but WHOOP did not confirm it. To be sure, remove this app’s access in your WHOOP account.',
+};
+const asked = Astro.url.searchParams.get('whoop') ?? '';
+const notice = Object.hasOwn(OUTCOMES, asked) ? OUTCOMES[asked] : undefined;
+
+const settings = whoopConfig();
+let connection: Connection | null = null;
+let databaseDown = false;
+let states: Partial<Record<Kind, SyncState>> = {};
+let counts: Record<Kind, number> = { cycle: 0, recovery: 0, sleep: 0, workout: 0 };
+if ('config' in settings) {
+  try {
+    const stores = storesFor(settings.config.databaseUrl);
+    [connection, states, counts] = await Promise.all([
+      stores.connection.read(),
+      stores.records.syncStates(),
+      stores.records.counts(),
+    ]);
+  } catch {
+    databaseDown = true;
+    console.error('Connection page: the database could not be read');
+  }
+}
+const started = KINDS.some((kind) => states[kind] !== undefined);
+const complete = KINDS.every((kind) => states[kind]?.complete === true);
+const NAMES: Record<Kind, string> = { cycle: 'Days', recovery: 'Recoveries', sleep: 'Sleeps and naps', workout: 'Workouts' };
+const ago = syncedAgo(states);
+const granted = connection?.scopes.split(' ') ?? [];
+const notGranted = SCOPES.filter((scope) => !granted.includes(scope));
+---
+
+<AdminLayout title="WHOOP" owner={owner}>
+  <h1>WHOOP</h1>
+  {notice && <p class="admin-notice" role="status">{notice}</p>}
+  <section class="admin-empty">
+    {
+      'missing' in settings ? (
+        <>
+          <p>WHOOP is not set up yet. These settings are missing in Vercel:</p>
+          <ul>{settings.missing.map((name) => <li><code>{name}</code></li>)}</ul>
+          <p>Add them for Production, then redeploy.</p>
+        </>
+      ) : databaseDown ? (
+        <p>The database could not be reached. Try again in a minute.</p>
+      ) : connection === null ? (
+        <>
+          <p>WHOOP is not connected yet.</p>
+          <a class="admin-button" href="/api/admin/whoop/login">Connect WHOOP</a>
+        </>
+      ) : connection.status === 'broken' ? (
+        <>
+          <p>WHOOP needs you to sign in again.</p>
+          <a class="admin-button" href="/api/admin/whoop/login">Reconnect WHOOP</a>
+        </>
+      ) : (
+        <>
+          <p>
+            {complete
+              ? `Your whole WHOOP history is saved. Last updated ${ago}.`
+              : started
+                ? 'Your WHOOP history is partly saved.'
+                : 'WHOOP is connected. No health data has been saved yet.'}
+          </p>
+          {notGranted.length > 0 && (
+            <p>WHOOP did not grant: {notGranted.join(', ')}. Reconnect to add them.</p>
+          )}
+          <form method="post" action="/api/admin/health/sync">
+            <button class="admin-button" type="submit">
+              {complete ? 'Update now' : started ? 'Carry on importing' : 'Import my history'}
+            </button>
+          </form>
+          {!complete && <p class="admin-hint">Each press can take up to half a minute.</p>}
+        </>
+      )
+    }
+  </section>
+  {complete && <p><a href="/admin/health">Open the dashboard</a></p>}
+  {
+    started && (
+      <>
+        <table class="admin-table">
+          <thead><tr><th scope="col">Saved</th><th scope="col">Records</th></tr></thead>
+          <tbody>
+            {KINDS.map((kind) => (
+              <tr><th scope="row">{NAMES[kind]}</th><td>{counts[kind].toLocaleString('en-US')}</td></tr>
+            ))}
+          </tbody>
+        </table>
+        <p><a href="/admin/health/days">See the saved days</a></p>
+        <p><a href="/admin/health/steps">Check how far back steps go</a></p>
+      </>
+    )
+  }
+  {
+    connection !== null && (
+      <form class="admin-quiet" method="post" action="/api/admin/whoop/disconnect">
+        <button type="submit">Disconnect WHOOP</button>
+        {started && <p class="admin-hint">Disconnecting keeps the data already saved here.</p>}
+      </form>
+    )
+  }
+</AdminLayout>

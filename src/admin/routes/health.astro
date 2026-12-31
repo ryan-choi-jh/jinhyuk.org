@@ -1,132 +1,362 @@
 ---
-/** GET /admin/health. The owner only: see ../server/gate.ts. */
+/**
+ * GET /admin/health?view=week&date=2026-12-31
+ *
+ * The dashboard. The address holds a view and a date, and never a health value.
+ * The owner only: see ../server/gate.ts.
+ */
 export const prerender = false;
 
 import AdminLayout from '../AdminLayout.astro';
+import Columns from '../Columns.astro';
+import type { Column } from '../Columns.astro';
+import '../dashboard.css';
+import refreshScript from '../refresh.js?url&no-inline';
 import { ownerOf } from '../server/gate.ts';
-import { SCOPES, whoopConfig } from '../whoop/config.ts';
-import { storesFor } from '../whoop/store.ts';
-import type { Connection } from '../whoop/store.ts';
+import { CONNECTION_PATH, HEALTH_PATH, whoopConfig } from '../whoop/config.ts';
+import { addDays } from '../whoop/days.ts';
+import type { HealthDay } from '../whoop/days.ts';
+import { loadDays, ownersToday } from '../whoop/load.ts';
+import { VIEWS, isDate, periodOf, shortDate, weekday } from '../whoop/period.ts';
+import type { View } from '../whoop/period.ts';
 import { KINDS } from '../whoop/records.ts';
 import type { Kind, SyncState } from '../whoop/records.ts';
+import { isStale, syncedAgo } from '../whoop/status.ts';
+import { storesFor } from '../whoop/store.ts';
+import type { Connection } from '../whoop/store.ts';
+import { METRICS, basis, figure, hoursMinutes, recoveryBand, ticks } from '../whoop/summary.ts';
 
 const owner = ownerOf(Astro.locals);
+const query = Astro.url.searchParams;
+const view: View = VIEWS.find((name) => name === query.get('view')) ?? 'week';
+const NAMES: Record<View, string> = { day: 'Day', week: 'Week' };
 
-const OUTCOMES: Record<string, string> = {
-  connected: 'WHOOP is connected.',
-  declined: 'You chose not to give access, so nothing was connected.',
-  expired: 'That sign-in took too long or was opened twice. Please try again.',
-  refused: 'WHOOP refused the sign-in. Check the client ID, the client secret and the redirect URL.',
-  'no-refresh-token': 'WHOOP did not allow lasting access. Check that the app may use the offline scope.',
-  database: 'The database could not be reached, so nothing was changed.',
-  failed: 'That did not work. Please try again in a few minutes.',
-  synced: 'Everything is up to date.',
-  more: 'Part of your history is saved. Press the button again to carry on.',
-  paused: 'WHOOP asked for a pause. What was read is saved. Carry on in a minute.',
-  'sync-failed': 'WHOOP stopped answering. What was read is saved. Try again in a few minutes.',
-  disconnected: 'WHOOP is disconnected, and WHOOP has removed this app’s access.',
-  forgotten:
-    'The connection was deleted here, but WHOOP did not confirm it. To be sure, remove this app’s access in your WHOOP account.',
-};
-const asked = Astro.url.searchParams.get('whoop') ?? '';
-const notice = Object.hasOwn(OUTCOMES, asked) ? OUTCOMES[asked] : undefined;
-
-const settings = whoopConfig();
 let connection: Connection | null = null;
-let databaseDown = false;
 let states: Partial<Record<Kind, SyncState>> = {};
-let counts: Record<Kind, number> = { cycle: 0, recovery: 0, sleep: 0, workout: 0 };
+let days: HealthDay[] = [];
+let today = '';
+let databaseDown = false;
+const settings = whoopConfig();
 if ('config' in settings) {
   try {
-    const stores = storesFor(settings.config.databaseUrl);
-    [connection, states, counts] = await Promise.all([
+    const { records, ...stores } = storesFor(settings.config.databaseUrl);
+    [connection, states, today] = await Promise.all([
       stores.connection.read(),
-      stores.records.syncStates(),
-      stores.records.counts(),
+      records.syncStates(),
+      ownersToday(records),
     ]);
+    const wanted = query.get('date');
+    const { against, to } = periodOf(view, isDate(wanted) ? wanted : today, today);
+    days = await loadDays(records, against.from, to);
   } catch {
     databaseDown = true;
-    console.error('Health page: the database could not be read');
+    console.error('Dashboard: the database could not be read');
   }
 }
-const started = KINDS.some((kind) => states[kind] !== undefined);
-const complete = KINDS.every((kind) => states[kind]?.complete === true);
-const NAMES: Record<Kind, string> = { cycle: 'Days', recovery: 'Recoveries', sleep: 'Sleeps and naps', workout: 'Workouts' };
-const syncedAt = complete ? Math.min(...KINDS.map((kind) => states[kind]?.syncedAt.getTime() ?? 0)) : 0;
-const minutes = Math.round((Date.now() - syncedAt) / 60_000);
-const ago =
-  minutes < 1 ? 'just now' : minutes < 120 ? `${minutes} min ago` : minutes < 2880 ? `${Math.round(minutes / 60)} hours ago` : `${Math.round(minutes / 1440)} days ago`;
-const granted = connection?.scopes.split(' ') ?? [];
-const notGranted = SCOPES.filter((scope) => !granted.includes(scope));
+const ready = !databaseDown && KINDS.every((kind) => states[kind]?.complete === true);
+
+const asked = query.get('date');
+const date = isDate(asked) && asked <= today ? asked : today;
+const period = ready ? periodOf(view, date, today) : null;
+const link = (to: View, on: string) => `${HEALTH_PATH}?view=${to}&date=${on}`;
+
+const isConnected = connection?.status === 'ok';
+const shouldRefresh = ready && isConnected && isStale(states);
+const age = ready ? `Updated ${syncedAgo(states)}` : '';
+
+const show = (name: keyof typeof METRICS) =>
+  period === null
+    ? { value: null, coverage: null, change: null, soFar: false }
+    : figure(METRICS[name], period, days, today);
+const TILES = ['steps', 'recovery', 'asleep', 'strain'] as const;
+const MORE = [
+  'hrv',
+  'restingHr',
+  'sleepPerformance',
+  'respiratoryRate',
+  'spo2',
+  'skinTemp',
+  'kcal',
+] as const;
+
+const byDate = new Map(days.map((day) => [day.date, day]));
+const only = view === 'day' ? byDate.get(date) : undefined;
+const inWeek =
+  period !== null && view === 'week'
+    ? Array.from({ length: 7 }, (_, index) => {
+        const on = addDays(period.from, index);
+        return { on, day: byDate.get(on) };
+      })
+    : [];
+
+const BANDS = { green: 'Green', yellow: 'Yellow', red: 'Red' };
+const column = (
+  on: string,
+  day: HealthDay | undefined,
+  value: number | null | undefined,
+  rest: Pick<Column, 'parts' | 'lines'> & Partial<Column>,
+): Column => ({
+  date: shortDate(on),
+  label: weekday(on),
+  href: on > today ? null : link('day', on),
+  ...(value == null ? { parts: [], lines: [on > today ? 'Not yet' : 'No data'] } : rest),
+});
+
+const steps = inWeek.map(({ on, day }) =>
+  column(on, day, day?.steps, {
+    parts: [{ value: day?.steps ?? 0, color: 'var(--chart-main)' }],
+    lines: [`${METRICS.steps.show(day?.steps ?? 0)} steps`, ...(day?.partial ? ['So far today'] : [])],
+    soFar: day?.partial,
+  }),
+);
+const recovery = inWeek.map(({ on, day }) => {
+  const band = recoveryBand(day?.recovery ?? 0);
+  return column(on, day, day?.recovery, {
+    parts: [{ value: day?.recovery ?? 0, color: `var(--recovery-${band})` }],
+    lines: [
+      `${METRICS.recovery.show(day?.recovery ?? 0)} recovery`,
+      day?.calibrating ? 'WHOOP was calibrating' : BANDS[band],
+      ...(day?.hrvMs == null ? [] : [`HRV ${METRICS.hrv.show(day.hrvMs)}`]),
+    ],
+  });
+});
+const sleep = inWeek.map(({ on, day }) =>
+  column(on, day, day?.asleepMs, {
+    parts: [
+      { value: day?.deepMs ?? 0, color: 'var(--sleep-deep)' },
+      { value: day?.remMs ?? 0, color: 'var(--sleep-rem)' },
+      { value: day?.lightMs ?? 0, color: 'var(--sleep-light)' },
+    ],
+    mark: day?.neededMs,
+    lines: [
+      `${hoursMinutes(day?.asleepMs ?? 0)} asleep`,
+      `Deep ${hoursMinutes(day?.deepMs ?? 0)}`,
+      `REM ${hoursMinutes(day?.remMs ?? 0)}`,
+      `Light ${hoursMinutes(day?.lightMs ?? 0)}`,
+      ...(day?.neededMs == null ? [] : [`Needed ${hoursMinutes(day.neededMs)}`]),
+    ],
+  }),
+);
+const strain = inWeek.map(({ on, day }) =>
+  column(on, day, day?.strain, {
+    parts: [{ value: day?.strain ?? 0, color: 'var(--chart-main)' }],
+    lines: [
+      `${METRICS.strain.show(day?.strain ?? 0)} strain`,
+      ...(day?.partial ? ['So far today'] : []),
+      ...(day?.workouts.map(({ sport }) => sport) ?? []),
+    ],
+    soFar: day?.partial,
+  }),
+);
+const HOUR = 3_600_000;
+const stepTicks = ticks(Math.max(0, ...inWeek.map(({ day }) => day?.steps ?? 0)), [500, 1000, 2000, 3000, 4000, 5000, 10_000, 25_000]);
+const sleepTicks = ticks(
+  Math.max(0, ...inWeek.map(({ day }) => Math.max(day?.asleepMs ?? 0, day?.neededMs ?? 0))),
+  [2 * HOUR, 3 * HOUR, 4 * HOUR, 6 * HOUR],
+);
+const compact = (value: number) => (value >= 1000 ? `${value / 1000}K` : String(value));
+const STAGES = [
+  { name: 'Deep', color: 'var(--sleep-deep)', key: 'deepMs' },
+  { name: 'REM', color: 'var(--sleep-rem)', key: 'remMs' },
+  { name: 'Light', color: 'var(--sleep-light)', key: 'lightMs' },
+] as const;
+const none = '–';
 ---
 
 <AdminLayout title="Health" owner={owner}>
-  <h1>Health</h1>
-  {notice && <p class="admin-notice" role="status">{notice}</p>}
-  <section class="admin-empty">
+  {shouldRefresh && <script is:inline defer slot="head" src={refreshScript}></script>}
+  <header class="dash-head">
+    <h1>Health</h1>
     {
-      'missing' in settings ? (
-        <>
-          <p>WHOOP is not set up yet. These settings are missing in Vercel:</p>
-          <ul>{settings.missing.map((name) => <li><code>{name}</code></li>)}</ul>
-          <p>Add them for Production, then redeploy.</p>
-        </>
-      ) : databaseDown ? (
-        <p>The database could not be reached. Try again in a minute.</p>
-      ) : connection === null ? (
-        <>
-          <p>WHOOP is not connected yet.</p>
-          <a class="admin-button" href="/api/admin/whoop/login">Connect WHOOP</a>
-        </>
-      ) : connection.status === 'broken' ? (
-        <>
-          <p>WHOOP needs you to sign in again.</p>
-          <a class="admin-button" href="/api/admin/whoop/login">Reconnect WHOOP</a>
-        </>
-      ) : (
-        <>
-          <p>
-            {complete
-              ? `Your whole WHOOP history is saved. Last updated ${ago}.`
-              : started
-                ? 'Your WHOOP history is partly saved.'
-                : 'WHOOP is connected. No health data has been saved yet.'}
-          </p>
-          {notGranted.length > 0 && (
-            <p>WHOOP did not grant: {notGranted.join(', ')}. Reconnect to add them.</p>
-          )}
-          <form method="post" action="/api/admin/health/sync">
-            <button class="admin-button" type="submit">
-              {complete ? 'Update now' : started ? 'Carry on importing' : 'Import my history'}
-            </button>
-          </form>
-          {!complete && <p class="admin-hint">Each press can take up to half a minute.</p>}
-        </>
+      ready && (
+        <p>
+          <span id="sync-status" role="status" data-failed={`${age}. The update did not work.`}>{age}</span>
+          {' · '}
+          <a href={CONNECTION_PATH}>WHOOP</a>
+        </p>
       )
     }
-  </section>
+  </header>
+
   {
-    started && (
-      <>
-        <table class="admin-table">
-          <thead><tr><th scope="col">Saved</th><th scope="col">Records</th></tr></thead>
-          <tbody>
-            {KINDS.map((kind) => (
-              <tr><th scope="row">{NAMES[kind]}</th><td>{counts[kind].toLocaleString('en-US')}</td></tr>
-            ))}
-          </tbody>
-        </table>
-        <p><a href="/admin/health/days">See the saved days</a></p>
-        <p><a href="/admin/health/steps">Check how far back steps go</a></p>
-      </>
+    ready && !isConnected && (
+      <p class="admin-notice" role="status">
+        {connection === null ? 'WHOOP is disconnected' : 'WHOOP needs you to sign in again'}, so nothing new is coming in.{' '}
+        <a href={CONNECTION_PATH}>Reconnect</a>
+      </p>
     )
   }
+
   {
-    connection !== null && (
-      <form class="admin-quiet" method="post" action="/api/admin/whoop/disconnect">
-        <button type="submit">Disconnect WHOOP</button>
-        {started && <p class="admin-hint">Disconnecting keeps the data already saved here.</p>}
-      </form>
+    databaseDown ? (
+      <section class="admin-empty"><p>The database could not be reached. Try again in a minute.</p></section>
+    ) : period === null ? (
+      <section class="admin-empty">
+        <p>{connection === null ? 'WHOOP is not connected yet.' : 'Your WHOOP history is not fully saved yet.'}</p>
+        <a class="admin-button" href={CONNECTION_PATH}>Set up WHOOP</a>
+      </section>
+    ) : (
+      <>
+        <nav class="dash-nav" aria-label="Period">
+          <ul>
+            {VIEWS.map((name) => (
+              <li><a href={link(name, date)} aria-current={name === view ? 'page' : undefined}>{NAMES[name]}</a></li>
+            ))}
+          </ul>
+          <div>
+            <a class="dash-arrow" href={link(view, period.previous)} aria-label={`Previous ${view}`}>‹</a>
+            {period.next === null
+              ? <span class="dash-arrow" aria-hidden="true">›</span>
+              : <a class="dash-arrow" href={link(view, period.next)} aria-label={`Next ${view}`}>›</a>}
+            {period.next !== null && <a class="dash-today" href={`${HEALTH_PATH}?view=${view}`}>Today</a>}
+          </div>
+          <h2>{period.title}</h2>
+        </nav>
+
+        <p class="dash-basis">{basis(period, today)}</p>
+        <dl class="dash-tiles">
+          {TILES.map((name) => {
+            const { value, coverage, change, soFar } = show(name);
+            const band = name === 'recovery' && only?.recovery != null ? recoveryBand(only.recovery) : null;
+            return (
+              <div>
+                <dt>{METRICS[name].label}</dt>
+                <dd class="dash-value">{value ?? none}</dd>
+                {band && <dd><i class="dash-dot" style={`background:var(--recovery-${band})`} />{BANDS[band]}</dd>}
+                {value === null && <dd>No data</dd>}
+                {soFar && <dd>So far today</dd>}
+                {change && <dd>{change}</dd>}
+                {coverage && <dd>{coverage}</dd>}
+              </div>
+            );
+          })}
+        </dl>
+
+        {view === 'week' && (
+          <div class="dash-charts">
+            <Columns title="Steps" columns={steps} ticks={stepTicks} showTick={compact} />
+            <Columns
+              title="Recovery"
+              columns={recovery}
+              ticks={[0, 25, 50, 75, 100]}
+              showTick={(value) => `${value}%`}
+              legend={[
+                { name: 'Green, 67% and up', color: 'var(--recovery-green)' },
+                { name: 'Yellow', color: 'var(--recovery-yellow)' },
+                { name: 'Red, under 34%', color: 'var(--recovery-red)' },
+              ]}
+            />
+            <Columns
+              title="Sleep"
+              columns={sleep}
+              ticks={sleepTicks}
+              showTick={(value) => `${value / HOUR}h`}
+              legend={[...STAGES, { name: 'Needed', color: 'var(--ink)', mark: true }]}
+            />
+            <Columns title="Strain" columns={strain} ticks={[0, 7, 14, 21]} showTick={String} />
+          </div>
+        )}
+
+        {view === 'day' && only?.asleepMs != null && (
+          <section class="dash-section">
+            <h2>Sleep stages</h2>
+            <div class="dash-stages" aria-hidden="true">
+              {STAGES.map(({ color, key }) => <i style={`flex-grow:${only[key] ?? 0};background:${color}`} />)}
+            </div>
+            <dl class="dash-list">
+              {STAGES.map(({ name, color, key }) => (
+                <div>
+                  <dt><i class="chart-key" style={`background:${color}`} />{name}</dt>
+                  <dd>
+                    {hoursMinutes(only[key] ?? 0)}
+                    <span>{Math.round(((only[key] ?? 0) / (only.asleepMs || 1)) * 100)}%</span>
+                  </dd>
+                </div>
+              ))}
+              {only.neededMs !== null && <div><dt>Needed</dt><dd>{hoursMinutes(only.neededMs)}</dd></div>}
+              {only.naps > 0 && <div><dt>Naps</dt><dd>{only.naps}</dd></div>}
+            </dl>
+          </section>
+        )}
+
+        {view === 'day' && (
+          <section class="dash-section">
+            <h2>Workouts</h2>
+            {only === undefined || only.workouts.length === 0 ? (
+              <p>None recorded.</p>
+            ) : (
+              <dl class="dash-list">
+                {only.workouts.map(({ sport, start, minutes, strain: load }) => (
+                  <div>
+                    <dt class="dash-sport">{sport.replaceAll(/[_-]/g, ' ')} <span>{start}</span></dt>
+                    <dd>
+                      {minutes === null ? none : hoursMinutes(minutes * 60_000)}
+                      {load !== null && <span>{load.toFixed(1)} strain</span>}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+          </section>
+        )}
+
+        <section class="dash-section">
+          <h2>More</h2>
+          <dl class="dash-list">
+            {MORE.map((name) => {
+              const { value, change, soFar } = show(name);
+              return (
+                <div>
+                  <dt>{METRICS[name].label}</dt>
+                  <dd>
+                    {value ?? none}
+                    {soFar && <span>so far today</span>}
+                    {change && <span>{change}</span>}
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+        </section>
+
+        {view === 'week' && (
+          <details class="dash-section">
+            <summary>Show the week as a table</summary>
+            <div class="admin-scroll" tabindex="0" role="region" aria-label="The week as a table">
+              <table class="admin-table admin-table-wide">
+                <thead>
+                  <tr>
+                    <th scope="col">Day</th>
+                    <th scope="col">Steps</th>
+                    <th scope="col">Recovery</th>
+                    <th scope="col">Asleep</th>
+                    <th scope="col">Deep</th>
+                    <th scope="col">REM</th>
+                    <th scope="col">Light</th>
+                    <th scope="col">Needed</th>
+                    <th scope="col">Strain</th>
+                    <th scope="col">Workouts</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {inWeek.map(({ on, day }) => (
+                    <tr>
+                      <th scope="row">{shortDate(on)}{day?.partial && ' (so far)'}</th>
+                      <td>{day?.steps == null ? none : METRICS.steps.show(day.steps)}</td>
+                      <td>{day?.recovery == null ? none : METRICS.recovery.show(day.recovery)}</td>
+                      {([day?.asleepMs, day?.deepMs, day?.remMs, day?.lightMs, day?.neededMs]).map((ms) => (
+                        <td>{ms == null ? none : hoursMinutes(ms)}</td>
+                      ))}
+                      <td>{day?.strain == null ? none : METRICS.strain.show(day.strain)}</td>
+                      <td>{day?.workouts.map(({ sport }) => sport).join(', ') || none}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        )}
+      </>
     )
   }
 </AdminLayout>

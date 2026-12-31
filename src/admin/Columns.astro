@@ -1,0 +1,85 @@
+---
+/**
+ * A week of columns on one axis. Plain HTML, so it fits any width without a
+ * script and its text never shrinks.
+ *
+ * Each column is a link to its day. Pointing at one, or tabbing to it, shows
+ * its numbers. The page also carries a table with the same values.
+ */
+export type Part = { value: number; color: string };
+export type Column = {
+  date: string;
+  label: string;
+  href: string | null;
+  /** Bottom to top. Empty when there is nothing for the day. */
+  parts: Part[];
+  /** A target drawn across the column. */
+  mark?: number | null;
+  soFar?: boolean;
+  /** The first line is the headline. */
+  lines: string[];
+};
+
+interface Props {
+  title: string;
+  columns: Column[];
+  ticks: number[];
+  showTick: (value: number) => string;
+  legend?: { name: string; color: string; mark?: boolean }[];
+}
+
+const { title, columns, ticks, showTick, legend = [] } = Astro.props;
+const top = ticks.at(-1) ?? 1;
+const percent = (value: number) => `${Math.min(100, (value / top) * 100).toFixed(2)}%`;
+---
+
+<section class="chart">
+  <h2>{title}</h2>
+  {
+    legend.length > 0 && (
+      <ul class="chart-legend">
+        {legend.map(({ name, color, mark }) => (
+          <li><i class={mark ? 'chart-key-mark' : 'chart-key'} style={`background:${color}`} />{name}</li>
+        ))}
+      </ul>
+    )
+  }
+  <div class="chart-body">
+    <div class="chart-axis" aria-hidden="true">
+      {ticks.map((tick) => <span style={`bottom:${percent(tick)}`}>{showTick(tick)}</span>)}
+    </div>
+    <div class="chart-plot">
+      {ticks.map((tick) => <i class="chart-grid" style={`bottom:${percent(tick)}`} />)}
+      <ol>
+        {
+          columns.map(({ date, label, href, parts, mark, soFar, lines }) => {
+            const Tag = href === null ? 'span' : 'a';
+            return (
+              <li>
+                <Tag
+                  class:list={['chart-column', { 'chart-so-far': soFar }]}
+                  href={href ?? undefined}
+                  aria-label={`${date}: ${lines.join(', ')}`}
+                >
+                  {/* Top first, because the stack is laid out downwards. */}
+                  <span class="chart-stack">
+                    {[...parts].reverse().map((part) => (
+                      <i style={`height:${percent(part.value)};background:${part.color}`} />
+                    ))}
+                  </span>
+                  {mark != null && <i class="chart-mark" style={`bottom:${percent(mark)}`} />}
+                  <span class="chart-tip" aria-hidden="true">
+                    <b>{lines[0]}</b>
+                    {lines.slice(1).map((line) => <span>{line}</span>)}
+                    <span>{date}</span>
+                  </span>
+                </Tag>
+                <span class="chart-label" aria-hidden="true">{label}</span>
+              </li>
+            );
+          })
+        }
+      </ol>
+    </div>
+  </div>
+</section>

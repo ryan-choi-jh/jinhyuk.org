@@ -8,44 +8,26 @@ export const prerender = false;
 import AdminLayout from '../AdminLayout.astro';
 import { ownerOf } from '../server/gate.ts';
 import { HEALTH_PATH, whoopConfig } from '../whoop/config.ts';
-import { addDays, localDate, toDays } from '../whoop/days.ts';
-import type { HealthDay, RawCycle, RawRecovery, RawSleep, RawWorkout } from '../whoop/days.ts';
+import { addDays } from '../whoop/days.ts';
+import type { HealthDay } from '../whoop/days.ts';
+import { loadDays, ownersToday } from '../whoop/load.ts';
+import { isDate, weekday } from '../whoop/period.ts';
 import { storesFor } from '../whoop/store.ts';
 
 const owner = ownerOf(Astro.locals);
 const SHOWN = 14;
 
-const asked = Astro.url.searchParams.get('to') ?? '';
-const valid = /^\d{4}-\d{2}-\d{2}$/.test(asked) && !Number.isNaN(Date.parse(asked));
+const asked = Astro.url.searchParams.get('to');
 
 let days: HealthDay[] = [];
-let last = valid ? new Date(Date.parse(asked)).toISOString().slice(0, 10) : '';
+let last = isDate(asked) ? asked : '';
 let problem: string | null = null;
 const settings = whoopConfig();
 if ('config' in settings) {
   try {
     const { records } = storesFor(settings.config.databaseUrl);
-    if (last === '') {
-      // Today where the owner is, which the newest cycle knows and the server does not.
-      const now = new Date();
-      const recent = (await records.between('cycle', new Date(now.getTime() - 7 * 86_400_000), now)) as RawCycle[];
-      last = localDate(now.toISOString(), recent.at(-1)?.timezone_offset ?? 'Z');
-    }
-    // Wider than what is shown, because a day's cycle can begin the day before.
-    const from = new Date(`${addDays(last, -SHOWN - 2)}T00:00:00Z`);
-    const to = new Date(`${addDays(last, 3)}T00:00:00Z`);
-    const cycles = (await records.between('cycle', from, to)) as RawCycle[];
-    const [recoveries, sleeps, workouts] = await Promise.all([
-      records.recoveriesFor(cycles.map(({ id }) => id)),
-      records.between('sleep', from, to),
-      records.between('workout', from, to),
-    ]);
-    days = toDays({
-      cycles,
-      recoveries: recoveries as RawRecovery[],
-      sleeps: sleeps as RawSleep[],
-      workouts: workouts as RawWorkout[],
-    });
+    if (last === '') last = await ownersToday(records);
+    days = await loadDays(records, addDays(last, 1 - SHOWN), last);
   } catch {
     problem = 'The database could not be reached. Try again in a minute.';
     console.error('Health days: the database could not be read');
@@ -71,8 +53,6 @@ const hours = (ms: number | null | undefined) => {
   const minutes = Math.round(ms / 60_000);
   return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
 };
-const weekday = (date: string) =>
-  new Date(`${date}T00:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
 ---
 
 <AdminLayout title="Saved days" owner={owner}>
@@ -116,7 +96,7 @@ const weekday = (date: string) =>
                   <td>{day?.strain == null ? none : day.strain.toFixed(1)}</td>
                   <td>{whole(day?.kcal)}</td>
                   <td>{day?.naps || none}</td>
-                  <td>{day?.workouts.join(', ') || none}</td>
+                  <td>{day?.workouts.map(({ sport }) => sport).join(', ') || none}</td>
                 </tr>
               ))}
             </tbody>

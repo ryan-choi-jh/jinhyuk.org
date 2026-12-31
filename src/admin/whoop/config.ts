@@ -12,6 +12,7 @@ export const API_ROOT = 'https://api.prod.whoop.com/developer';
 
 export const CALLBACK_PATH = '/api/admin/whoop/callback';
 export const HEALTH_PATH = '/admin/health';
+export const CONNECTION_PATH = '/admin/health/connection';
 
 /** `offline` is what makes WHOOP return a refresh token at all. */
 export const SCOPES = [

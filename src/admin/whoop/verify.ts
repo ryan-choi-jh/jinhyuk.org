@@ -17,15 +17,17 @@ import pg from 'pg';
 import { WhoopError, accessToken, authorizeUrl, connect, disconnect, whoopGet } from './client.ts';
 import { whoopConfig } from './config.ts';
 import { addDays, localDate, toDays } from './days.ts';
-import type { RawCycle, RawSleep } from './days.ts';
+import type { HealthDay, RawCycle, RawSleep } from './days.ts';
 import { openPool } from './db.ts';
 import { fakeWhoop, invented, inventedHistory } from './fake.mjs';
+import { isDate, monday, periodOf } from './period.ts';
 import { postgresRecords } from './records.ts';
 import type { Kind, RecordStore, Saved, SyncState } from './records.ts';
 import { open, seal } from './seal.ts';
 import { stepHistory, tally } from './steps.ts';
 import { postgresStore } from './store.ts';
 import type { Connection, ConnectionStore } from './store.ts';
+import { METRICS, average, basis, figure, hoursMinutes, recoveryBand, ticks } from './summary.ts';
 import { sync } from './sync.ts';
 
 const config = { clientId: 'client', clientSecret: 'client-secret', databaseUrl: 'unused' };
@@ -426,7 +428,7 @@ console.log('\nDays');
     ];
     const workout = { id: 'w', start: '2026-12-02T06:30:00Z', end: '2026-12-02T07:30:00Z', timezone_offset: '-08:00' };
     const result = days({ cycles, workouts: [{ ...workout, sport_name: 'running' }] });
-    assert.deepEqual(result.map((day) => day.workouts), [['running'], []]);
+    assert.deepEqual(result.map((day) => day.workouts.map(({ sport, start }) => [sport, start])), [[['running', '22:30']], []]);
     assert.deepEqual(result.map((day) => day.partial), [false, true]);
   });
   await check('two cycles on one day add steps and keep the better night', () => {
@@ -465,6 +467,97 @@ console.log('\nDays');
     assert.equal(addDays('2028-02-28', 1), '2028-02-29');
     assert.equal(addDays('2026-03-08', 1), '2026-03-09');
     assert.equal(addDays('2026-01-01', -1), '2025-12-31');
+  });
+}
+
+console.log('\nPeriods');
+await check('a week is Monday to Sunday, across a year end and a leap day', () => {
+  assert.equal(monday('2026-12-28'), '2026-12-28');
+  assert.equal(monday('2027-01-03'), '2026-12-28');
+  const week = periodOf('week', '2027-01-01', '2027-06-01');
+  assert.deepEqual([week.from, week.to, week.previous, week.next], ['2026-12-28', '2027-01-03', '2026-12-21', '2027-01-04']);
+  assert.equal(week.title, 'Dec 28, 2026 – Jan 3, 2027');
+  assert.equal(periodOf('week', '2028-02-29', '2028-06-01').from, '2028-02-28');
+});
+await check('nothing leads into the future', () => {
+  assert.equal(periodOf('day', '2026-12-31', '2026-12-31').next, null);
+  assert.equal(periodOf('week', '2026-12-31', '2026-12-31').next, null);
+  assert.equal(periodOf('day', '2027-05-05', '2026-12-31').from, '2026-12-31');
+});
+await check('only real dates are dates', () => {
+  assert.ok(isDate('2028-02-29'));
+  for (const value of [null, '', '2026-02-30', '2027-02-29', '2026-13-01', '2026-1-1', 'today']) assert.ok(!isDate(value));
+});
+
+console.log('\nFigures');
+{
+  const blank: HealthDay = {
+    date: '', steps: null, strain: null, kcal: null, naps: 0, workouts: [], partial: false,
+    recovery: null, calibrating: false, hrvMs: null, restingHr: null, spo2: null, skinTempC: null,
+    asleepMs: null, deepMs: null, remMs: null, lightMs: null, neededMs: null, sleepPerformance: null, respiratoryRate: null,
+  };
+  const day = (date: string, more: Partial<HealthDay>): HealthDay => ({ ...blank, date, ...more });
+  const WEDNESDAY = '2026-12-30';
+  const week = periodOf('week', WEDNESDAY, WEDNESDAY);
+  // This week so far, then last week with a huge Wednesday to Sunday.
+  const days = [
+    day('2026-12-28', { steps: 9000, recovery: 50 }),
+    day('2026-12-29', { steps: 11000, recovery: 60 }),
+    day(WEDNESDAY, { steps: 100, recovery: 70, partial: true }),
+    day('2026-12-21', { steps: 7000, recovery: 40 }),
+    day('2026-12-22', { steps: 9000, recovery: 40 }),
+    ...['23', '24', '25', '26', '27'].map((d) => day(`2026-12-${d}`, { steps: 50000, recovery: 100 })),
+  ];
+
+  await check('steps leave today out, and compare with the same days of last week', () => {
+    assert.deepEqual(figure(METRICS.steps, week, days, WEDNESDAY), {
+      value: '10,000', // (9,000 + 11,000) / 2
+      coverage: '2 of 2 days',
+      change: '+25%', // against (7,000 + 9,000) / 2
+      soFar: false,
+    });
+  });
+  await check('recovery is final by morning, so today counts', () => {
+    const { value, coverage, change } = figure(METRICS.recovery, week, days, WEDNESDAY);
+    assert.equal(value, '60%');
+    assert.equal(coverage, '3 of 3 days');
+    assert.equal(change, 'No change'); // (40 + 40 + 100) / 3
+  });
+  await check('the page says what it compares with', () => {
+    assert.equal(basis(week, WEDNESDAY), 'Daily averages, compared with the same days the week before.');
+    assert.equal(basis(periodOf('week', '2026-12-21', WEDNESDAY), WEDNESDAY), 'Daily averages, compared with the week before.');
+  });
+  await check('a finished week is compared with a whole week', () => {
+    const last = periodOf('week', '2026-12-21', WEDNESDAY);
+    const { value, coverage, change } = figure(METRICS.steps, last, days, WEDNESDAY);
+    assert.deepEqual([value, coverage, change], ['38,000', '7 of 7 days', null]);
+  });
+  await check('on Monday there is no step average yet', () => {
+    const monday28 = periodOf('week', '2026-12-28', '2026-12-28');
+    const only = [day('2026-12-28', { steps: 40, partial: true })];
+    assert.equal(figure(METRICS.steps, monday28, only, '2026-12-28').value, null);
+  });
+  await check('missing days are left out of an average and shown in its coverage', () => {
+    const some = [day('2026-12-21', { steps: 0 }), day('2026-12-22', { steps: 100 }), day('2026-12-23', {})];
+    assert.deepEqual(average(METRICS.steps, some, '2026-12-21', '2026-12-27'), { value: 50, days: 2, of: 7 });
+  });
+  await check('a recovery from calibration is not averaged', () => {
+    const some = [day('2026-12-21', { recovery: 10, calibrating: true }), day('2026-12-22', { recovery: 80 })];
+    assert.equal(average(METRICS.recovery, some, '2026-12-21', '2026-12-27').value, 80);
+  });
+  await check('a day compares with the 30 before it, but not while it runs', () => {
+    const today = periodOf('day', WEDNESDAY, WEDNESDAY);
+    const steps = figure(METRICS.steps, today, days, WEDNESDAY);
+    assert.deepEqual([steps.value, steps.change, steps.soFar], ['100', null, true]);
+    const two = [day('2026-12-28', { asleepMs: 7 * 3_600_000 }), day('2026-12-29', { asleepMs: 6.5 * 3_600_000 })];
+    const asleep = figure(METRICS.asleep, periodOf('day', '2026-12-29', WEDNESDAY), two, WEDNESDAY);
+    assert.deepEqual([asleep.value, asleep.change], ['6h 30m', '−30m']);
+  });
+  await check('durations, bands and axes round the way they read', () => {
+    assert.deepEqual([hoursMinutes(3_599_000), hoursMinutes(59.4 * 60_000), hoursMinutes(0)], ['1h 00m', '59m', '0m']);
+    assert.deepEqual([33, 34, 66, 67].map(recoveryBand), ['red', 'yellow', 'yellow', 'green']);
+    assert.deepEqual(ticks(9100, [1000, 2500, 5000]), [0, 2500, 5000, 7500, 10000]);
+    assert.ok((ticks(1e6, [1000]).at(-1) as number) >= 1e6);
   });
 }
 

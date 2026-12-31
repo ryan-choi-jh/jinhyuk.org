@@ -46,24 +46,46 @@ export type RawSleep = Scored & {
       total_slow_wave_sleep_time_milli: number;
       total_rem_sleep_time_milli: number;
     };
+    sleep_needed?: {
+      baseline_milli: number;
+      need_from_sleep_debt_milli: number;
+      need_from_recent_strain_milli: number;
+      need_from_recent_nap_milli: number;
+    } | null;
+    respiratory_rate?: number | null;
     sleep_performance_percentage?: number | null;
   } | null;
 };
 export type RawWorkout = Scored & { id: string; sport_name?: string; score?: { strain: number } | null };
 
-export type HealthDay = {
+/** What one night and the recovery after it say. These stand or fall together. */
+export type Night = {
+  recovery: number | null;
+  /** WHOOP is still learning what is normal, so averages leave this one out. */
+  calibrating: boolean;
+  hrvMs: number | null;
+  restingHr: number | null;
+  spo2: number | null;
+  skinTempC: number | null;
+  asleepMs: number | null;
+  deepMs: number | null;
+  remMs: number | null;
+  lightMs: number | null;
+  neededMs: number | null;
+  sleepPerformance: number | null;
+  respiratoryRate: number | null;
+};
+
+export type Workout = { sport: string; start: string; minutes: number | null; strain: number | null };
+
+export type HealthDay = Night & {
   date: string;
   steps: number | null;
   strain: number | null;
   kcal: number | null;
-  recovery: number | null;
-  hrvMs: number | null;
-  restingHr: number | null;
-  asleepMs: number | null;
-  sleepPerformance: number | null;
   naps: number;
-  workouts: string[];
-  /** The cycle is still running, so its numbers are not final. */
+  workouts: Workout[];
+  /** The cycle is still running, so steps, strain and energy are not final. */
   partial: boolean;
 };
 
@@ -91,12 +113,43 @@ const length = (record: Scored) => (record.end ? Date.parse(record.end) - Date.p
 const scoreOf = <T>(record: { score_state?: string; score?: T | null } | undefined): T | null =>
   record?.score_state === 'SCORED' ? (record.score ?? null) : null;
 
-function asleep(sleep: RawSleep | undefined): number | null {
-  const stages = scoreOf(sleep)?.stage_summary;
-  if (stages === undefined) return null;
-  return (
-    stages.total_light_sleep_time_milli + stages.total_slow_wave_sleep_time_milli + stages.total_rem_sleep_time_milli
-  );
+function nightOf(sleep: RawSleep | undefined, rawRecovery: RawRecovery | undefined): Night {
+  const score = scoreOf(sleep);
+  const recovery = scoreOf(rawRecovery);
+  const deepMs = score?.stage_summary.total_slow_wave_sleep_time_milli ?? null;
+  const remMs = score?.stage_summary.total_rem_sleep_time_milli ?? null;
+  const lightMs = score?.stage_summary.total_light_sleep_time_milli ?? null;
+  const need = score?.sleep_needed;
+  return {
+    recovery: recovery?.recovery_score ?? null,
+    calibrating: recovery?.user_calibrating ?? false,
+    hrvMs: recovery?.hrv_rmssd_milli ?? null,
+    restingHr: recovery?.resting_heart_rate ?? null,
+    spo2: recovery?.spo2_percentage ?? null,
+    skinTempC: recovery?.skin_temp_celsius ?? null,
+    asleepMs: deepMs === null || remMs === null || lightMs === null ? null : deepMs + remMs + lightMs,
+    deepMs,
+    remMs,
+    lightMs,
+    neededMs: need
+      ? need.baseline_milli +
+        need.need_from_sleep_debt_milli +
+        need.need_from_recent_strain_milli +
+        need.need_from_recent_nap_milli // already negative
+      : null,
+    sleepPerformance: score?.sleep_performance_percentage ?? null,
+    respiratoryRate: score?.respiratory_rate ?? null,
+  };
+}
+
+function toWorkout(raw: RawWorkout): Workout {
+  const start = local(raw.start, raw.timezone_offset);
+  return {
+    sport: raw.sport_name ?? 'workout',
+    start: start.toISOString().slice(11, 16),
+    minutes: raw.end ? Math.round(length(raw) / 60_000) : null,
+    strain: scoreOf(raw)?.strain ?? null,
+  };
 }
 
 export function cycleDate(cycle: RawCycle, main: RawSleep | undefined): string {
@@ -110,17 +163,12 @@ const add = (a: number | null, b: number | null) => (a === null ? b : b === null
 const higher = (a: number | null, b: number | null) => (a === null ? b : b === null ? a : Math.max(a, b));
 
 function merge(a: HealthDay, b: HealthDay): HealthDay {
-  const night = (b.asleepMs ?? -1) > (a.asleepMs ?? -1) ? b : a;
+  const longer = (b.asleepMs ?? -1) > (a.asleepMs ?? -1) ? b : a;
   return {
-    date: a.date,
+    ...longer,
     steps: add(a.steps, b.steps),
     kcal: add(a.kcal, b.kcal),
     strain: higher(a.strain, b.strain),
-    recovery: night.recovery,
-    hrvMs: night.hrvMs,
-    restingHr: night.restingHr,
-    asleepMs: night.asleepMs,
-    sleepPerformance: night.sleepPerformance,
     naps: a.naps + b.naps,
     workouts: [...a.workouts, ...b.workouts],
     partial: a.partial || b.partial,
@@ -150,23 +198,19 @@ export function toDays(input: {
   for (const cycle of [...input.cycles].sort((a, b) => Date.parse(a.start) - Date.parse(b.start))) {
     const night = nights.get(cycle.id);
     const score = scoreOf(cycle);
-    const recovery = scoreOf(recoveries.get(cycle.id));
     const from = Date.parse(cycle.start);
     const to = cycle.end ? Date.parse(cycle.end) : Infinity;
     const day: HealthDay = {
+      ...nightOf(night, recoveries.get(cycle.id)),
       date: cycleDate(cycle, night),
       steps: cycle.step_count ?? null,
       strain: score?.strain ?? null,
       kcal: score === null ? null : score.kilojoule / KJ_PER_KCAL,
-      recovery: recovery?.recovery_score ?? null,
-      hrvMs: recovery?.hrv_rmssd_milli ?? null,
-      restingHr: recovery?.resting_heart_rate ?? null,
-      asleepMs: asleep(night),
-      sleepPerformance: scoreOf(night)?.sleep_performance_percentage ?? null,
       naps: naps.get(cycle.id) ?? 0,
       workouts: input.workouts
         .filter(({ start }) => Date.parse(start) >= from && Date.parse(start) < to)
-        .map(({ sport_name }) => sport_name ?? 'workout'),
+        .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
+        .map(toWorkout),
       partial: !cycle.end,
     };
     const same = days.get(day.date);

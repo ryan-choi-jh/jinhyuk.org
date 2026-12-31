@@ -1,0 +1,393 @@
+/* The dashboard. One blue ramp, checked against both backgrounds for contrast
+   and even steps. Not the site's accent: it sits too close to WHOOP's red in
+   light and to its yellow in dark, and those two mean something here. */
+.admin {
+  --chart-main: var(--sleep-rem);
+  --sleep-deep: #0f4a96;
+  --sleep-rem: #257de0;
+  --sleep-light: #84b9f3;
+  /* WHOOP's own meaning for these three, so they are used for nothing else. */
+  --recovery-green: #0aac23;
+  --recovery-yellow: #fbb315;
+  --recovery-red: #dc3c3d;
+}
+
+:root[data-theme='dark'] .admin {
+  --sleep-deep: #1757ac;
+  --sleep-rem: #338ced;
+  --sleep-light: #9dc8f7;
+}
+
+.dash-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 16px;
+}
+
+.dash-head p {
+  margin: 0;
+  font-size: 14px;
+}
+
+.dash-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 16px 0 24px;
+}
+
+.dash-nav ul {
+  display: flex;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  list-style: none;
+}
+
+.dash-nav ul a {
+  display: block;
+  padding: 0 18px;
+  border-radius: 5px;
+  color: var(--muted);
+  line-height: 38px;
+}
+
+.dash-nav ul a[aria-current] {
+  background: var(--toggle-on);
+  color: var(--ink);
+}
+
+.dash-nav div {
+  display: flex;
+  align-items: center;
+}
+
+.dash-nav h2 {
+  margin: 0;
+  font: 400 18px/1.4 var(--sans);
+}
+
+.dash-arrow {
+  width: 44px;
+  font-size: 24px;
+  line-height: 44px;
+  text-align: center;
+}
+
+span.dash-arrow {
+  color: var(--rule);
+}
+
+.dash-today {
+  padding: 0 8px;
+  line-height: 44px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.admin-main .dash-basis {
+  margin: 0 0 12px;
+  font-size: 14px;
+}
+
+.dash-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.dash-tiles > div {
+  padding: 16px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+
+.dash-tiles dt,
+.dash-tiles dd {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.dash-tiles .dash-value {
+  margin: 4px 0;
+  color: var(--ink);
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.dash-dot,
+.chart-key,
+.chart-key-mark {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 3px;
+}
+
+.dash-dot {
+  border-radius: 50%;
+}
+
+.chart-key-mark {
+  width: 14px;
+  height: 2px;
+  border-radius: 0;
+  vertical-align: 4px;
+}
+
+.dash-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+  gap: 40px 48px;
+  margin-top: 40px;
+}
+
+.chart {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.chart h2,
+.dash-section h2 {
+  margin: 0 0 4px;
+  font: 400 18px/1.4 var(--sans);
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  margin: 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: 13px;
+  list-style: none;
+}
+
+.chart-body {
+  display: flex;
+  margin-top: auto;
+  padding-top: 16px;
+}
+
+.chart-axis {
+  position: relative;
+  flex: 0 0 40px;
+  height: 180px;
+}
+
+.chart-axis span {
+  position: absolute;
+  right: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  transform: translateY(50%);
+}
+
+.chart-plot {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.chart-plot ol {
+  position: relative;
+  display: flex;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chart-plot li {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.chart-grid {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: var(--rule);
+}
+
+/* The grid is measured from the plot, not from the labels under it. */
+.chart-plot {
+  height: 180px;
+  margin-bottom: 28px;
+}
+
+.chart-column {
+  position: relative;
+  display: block;
+  height: 180px;
+}
+
+.chart-stack {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  width: min(24px, 64%);
+  height: 100%;
+  transform: translateX(-50%);
+}
+
+.chart-stack i {
+  flex: none;
+  /* The gap between two parts is the page showing through. */
+  border-bottom: 2px solid var(--paper);
+  background-clip: padding-box !important;
+}
+
+.chart-stack i:first-child {
+  border-radius: 4px 4px 0 0;
+}
+
+.chart-stack i:last-child {
+  border-bottom: 0;
+}
+
+.chart-so-far .chart-stack {
+  opacity: 0.45;
+}
+
+.chart-mark {
+  position: absolute;
+  left: 50%;
+  width: min(34px, 88%);
+  height: 2px;
+  background: var(--ink);
+  transform: translate(-50%, 50%);
+}
+
+.chart-label {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 28px;
+  text-align: center;
+}
+
+.chart-column:hover .chart-stack,
+.chart-column:focus-visible .chart-stack {
+  filter: brightness(1.12);
+}
+
+.chart-tip {
+  position: absolute;
+  bottom: calc(100% - 24px);
+  left: 50%;
+  z-index: 2;
+  display: none;
+  padding: 8px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.chart-tip b {
+  display: block;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.chart-tip span {
+  display: block;
+}
+
+.chart-column:hover .chart-tip,
+.chart-column:focus-visible .chart-tip {
+  display: block;
+}
+
+/* Kept on the page at both ends of the week. */
+.chart-plot li:nth-child(-n + 2) .chart-tip {
+  left: 0;
+  transform: none;
+}
+
+.chart-plot li:nth-last-child(-n + 2) .chart-tip {
+  right: 0;
+  left: auto;
+  transform: none;
+}
+
+.dash-section {
+  margin-top: 40px;
+}
+
+.dash-section summary {
+  min-height: 44px;
+  line-height: 44px;
+  cursor: pointer;
+}
+
+.dash-list {
+  margin: 0;
+}
+
+.dash-list > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.dash-list dt span,
+.dash-list dd span {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.dash-list dd {
+  margin: 0;
+}
+
+.dash-sport::first-letter {
+  text-transform: uppercase;
+}
+
+.dash-stages {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  margin: 12px 0 8px;
+}
+
+.dash-stages i {
+  flex-basis: 0;
+}
+
+.dash-stages i:first-child {
+  border-radius: 4px 0 0 4px;
+}
+
+.dash-stages i:last-child {
+  border-radius: 0 4px 4px 0;
+}

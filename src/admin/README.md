@@ -9,6 +9,8 @@ in the editor build on Vercel. The public site on GitHub Pages has none of it.
 | `server/gate.ts` | The middleware in front of every admin route |
 | `server/owner.ts` | Asks GitHub whose session this is |
 | `whoop/` | Signing in to WHOOP, copying its records, and turning them into days |
+| `routes/health.astro` | The dashboard. `whoop/period.ts` and `whoop/summary.ts` do its sums |
+| `Columns.astro` | One chart, in plain HTML. No chart library |
 | `AdminLayout.astro` | The page frame. No analytics, no inline script |
 | `verify.ts` | The gate's cases, offline. Part of `npm run cms:check` |
 | `verify-build.mjs` | The same questions asked of the real builds |

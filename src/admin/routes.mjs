@@ -28,6 +28,7 @@ export const SIGN_IN_PATH = '/admin/sign-in';
 export const ADMIN_ROUTES = [
   { pattern: ADMIN_ROOT, entrypoint: './src/admin/routes/index.astro', protection: 'owner' },
   { pattern: '/admin/health', entrypoint: './src/admin/routes/health.astro', protection: 'owner' },
+  { pattern: '/admin/health/connection', entrypoint: './src/admin/routes/health-connection.astro', protection: 'owner' },
   { pattern: '/admin/health/steps', entrypoint: './src/admin/routes/health-steps.astro', protection: 'owner' },
   { pattern: '/admin/health/days', entrypoint: './src/admin/routes/health-days.astro', protection: 'owner' },
   { pattern: '/api/admin/health/sync', entrypoint: './src/admin/routes/health-sync.ts', protection: 'owner' },
