@@ -18,8 +18,8 @@ Where those two and these files disagree, the code wins.
 Three groups, all plain `node`. No build, no test runner, no watch mode.
 
 ```
-npm run cms:check           # 17 offline suites, about two seconds
-npm run cms:check:browser   # 17 that open a browser, about seventeen minutes
+npm run cms:check           # 18 offline suites, about three seconds
+npm run cms:check:browser   # 18 slow ones, about seventeen minutes
 npm run cms:check:e2e       # 2 that create a GitHub branch and drive a dev server
 
 node src/cms/check.mjs browser "preview,site shell"   # only the named suites
@@ -73,6 +73,7 @@ the Xcode licence is accepted.
 | `styles/verify-tokens.ts` | The editor's copy of the site's design tokens still matches `global.css`, both ways |
 | `styles/verify-type-scale.ts` | The body-size scale: its base numbers are what the stylesheets declare, the default generates nothing, and every override out-specifies what it overrides |
 | `server/verify.ts --offline` | Header parsers, HTTP helpers, route refusals |
+| `../admin/verify.ts` | The private admin opens for the owner and for nobody else |
 
 **Browser** (`npm run cms:check:browser`)
 
@@ -95,6 +96,7 @@ the Xcode licence is accepted.
 | `render/verify-sections.ts` | **Pixel-compared against jinhyuk.org as it is right now** |
 | `render/verify-home-note.mjs` | The homepage's 원고지 note, on a real build: its squares on the grid's own lines (found in the image's pixels) at 1440 and 1100, every trigger and way out, the phone caption, dark mode, reduced motion, the keyboard, the accessibility tree, storage that throws, and that it is invisible without its script |
 | `app/integration/verify.ts` | The wiring between workstreams |
+| `../admin/verify-build.mjs` | The same gate in the real Vercel build, and no trace of the admin in the public one. No browser |
 
 **End to end** (`npm run cms:check:e2e`) creates a throwaway branch, drives
 a real dev server against it, and deletes the branch in a `finally`. Never

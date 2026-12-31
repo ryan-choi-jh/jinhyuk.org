@@ -443,7 +443,7 @@ function injectedPatterns(editorBuild: boolean): Promise<string[]> {
     for (const integration of config.integrations ?? []) {
       if (integration?.name !== 'editor-routes') continue;
       const hook = integration.hooks?.['astro:config:setup'];
-      if (typeof hook === 'function') await hook({ injectRoute: (r) => patterns.push(r.pattern) });
+      if (typeof hook === 'function') await hook({ injectRoute: (r) => patterns.push(r.pattern), addMiddleware: () => {} });
     }
     console.log(JSON.stringify({ output: config.output, patterns }));
   `;

@@ -15,7 +15,7 @@ The rest of `cms/` is the documentation for that system:
 
 | File | What it is |
 | --- | --- |
-| [`cms/README.md`](cms/README.md) | Index, what each of the 32 checks is for, and how to run them |
+| [`cms/README.md`](cms/README.md) | Index, what each of the checks is for, and how to run them |
 | [`cms/workflow.md`](cms/workflow.md) | How the editor works, end to end, as flowcharts |
 | [`cms/consistency.md`](cms/consistency.md) | Where the editor and the published page disagree, measured |
 
@@ -36,6 +36,7 @@ The rest of `cms/` is the documentation for that system:
 
 ```
 src/cms/          the CMS: schema, renderer, server, editor app, preview
+src/admin/        the owner's private pages: read src/admin/README.md first
 src/pages/        the site's Astro routes; they read through src/lib/site-content.ts
 src/content/      the content, as JSON, written by the CMS
 src/styles/       global.css: the site's tokens and base typography

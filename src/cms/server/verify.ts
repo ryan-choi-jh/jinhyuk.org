@@ -840,6 +840,14 @@ async function offlineChecks(): Promise<void> {
     const jar2 = makeJar();
     beginLogin(new Request(`${ORIGIN}/api/cms/auth/login?return=https://evil.example.com/x`), jar2);
     assert.equal(jar2.get('cms-gh-return')?.value, '/');
+    // A browser reads a backslash as a slash and ignores a tab, so each of
+    // these leaves the origin without starting with two slashes.
+    for (const raw of ['/\\evil.example.com', '/\t/evil.example.com', '/\n\\evil.example.com']) {
+      const jar3 = makeJar();
+      const query = `return=${encodeURIComponent(raw)}`;
+      beginLogin(new Request(`${ORIGIN}/api/cms/auth/login?${query}`), jar3);
+      assert.equal(jar3.get('cms-gh-return')?.value, '/', JSON.stringify(raw));
+    }
   });
 
   await check('a callback with the wrong state is refused, and no token is requested', async () => {

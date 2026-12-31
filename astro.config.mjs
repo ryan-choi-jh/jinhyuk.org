@@ -3,6 +3,7 @@ import { defineConfig } from 'astro/config';
 import redirectsFile from './src/content/data/redirects.json' with { type: 'json' };
 import react from '@astrojs/react';
 import vercel from '@astrojs/vercel';
+import { ADMIN_HOST, ADMIN_ROUTES } from './src/admin/routes.mjs';
 
 // This repo builds two different things.
 //
@@ -61,7 +62,23 @@ export default defineConfig({
           {
             name: 'editor-routes',
             hooks: {
-              'astro:config:setup': ({ injectRoute }) => {
+              'astro:config:setup': ({ injectRoute, addMiddleware }) => {
+                // THE PRIVATE ADMIN (src/admin/README.md). Its routes and the
+                // gate in front of them go in together, inside `withEditor`,
+                // so the static Pages build has neither. The table says who
+                // may have each route, and the gate refuses any admin route
+                // the table does not mention.
+                //
+                // A URL, not a relative string: unlike injectRoute, middleware
+                // paths are not resolved against the project root.
+                addMiddleware({
+                  entrypoint: new URL('./src/admin/server/gate.ts', import.meta.url),
+                  order: 'pre',
+                });
+                for (const { pattern, entrypoint } of ADMIN_ROUTES) {
+                  injectRoute({ pattern, entrypoint });
+                }
+
                 // WS-2 STORAGE AND API. The CMS's own endpoints
                 // (docs/cms-rebuild.md 3.5). Injected here, next to the ones
                 // above, for the same reason: they are server rendered, they
@@ -273,6 +290,7 @@ export default defineConfig({
         security: {
           allowedDomains: [
             { hostname: 'jinhyuk-editor.vercel.app', protocol: 'https' },
+            { hostname: ADMIN_HOST, protocol: 'https' },
             { hostname: '**.vercel.app', protocol: 'https' },
           ],
         },

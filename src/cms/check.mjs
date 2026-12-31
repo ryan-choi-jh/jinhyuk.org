@@ -54,6 +54,7 @@ const OFFLINE = [
   ['theme tokens', 'src/cms/styles/verify-tokens.ts'],
   ['body size', 'src/cms/styles/verify-type-scale.ts'],
   ['server', 'src/cms/server/verify.ts', ['--offline']],
+  ['admin gate', 'src/admin/verify.ts'],
 ];
 
 /**
@@ -81,6 +82,8 @@ const BROWSER = [
   // terminal draws it as two, which knocks the table out of line.
   ['the wongoji note', 'src/cms/render/verify-home-note.mjs'],
   ['integration', 'src/cms/app/integration/verify.ts'],
+  // Opens no browser. It is here because it runs two whole builds.
+  ['admin in the real build', 'src/admin/verify-build.mjs'],
 ];
 
 /**

@@ -152,11 +152,22 @@ function storeSession(cookies: CookieJar, token: TokenResponse): void {
 /* Sign in                                                                     */
 /* -------------------------------------------------------------------------- */
 
-/** A `?return=` that cannot be used to bounce someone off this origin. */
-function safeReturnPath(raw: string | null): string {
-  if (raw === null || raw === '') return '/';
-  if (!raw.startsWith('/') || raw.startsWith('//')) return '/';
-  return raw;
+/**
+ * A `?return=` that cannot be used to bounce someone off this origin.
+ *
+ * It asks the URL parser rather than looking at the first two characters. A
+ * browser reads a backslash as a slash, so `/\evil.example` passed the old
+ * `startsWith('//')` test and then resolved to https://evil.example/. The
+ * parser also drops tabs and newlines, which hid the same thing another way.
+ */
+export function safeReturnPath(raw: string | null): string {
+  if (raw === null || !raw.startsWith('/')) return '/';
+  const here = 'https://return.invalid';
+  try {
+    return new URL(raw, here).origin === here ? raw : '/';
+  } catch {
+    return '/';
+  }
 }
 
 function randomState(): string {

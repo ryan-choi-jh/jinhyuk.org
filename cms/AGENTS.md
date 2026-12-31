@@ -543,7 +543,7 @@ owner set it on 2026-10-16, after a one-file CSS change sat behind a
 seventeen-minute run whose suites mostly drive editor surfaces the change
 could not touch.
 
-**Always run the offline group.** `npm run cms:check` is all 17 offline
+**Always run the offline group.** `npm run cms:check` is all 18 offline
 suites in about two seconds, so there is no reason to pick among them.
 
 **Then run only the browser suites your change can reach**, named to the
@@ -566,6 +566,7 @@ node src/cms/check.mjs browser "preview,body size measured"
 | `app/canvas/**` | `canvas in a browser` |
 | `preview/**`, or the markup or CSS of an index or album page (`render/pages/**` and its rules in `global.css` or `sections.css`) | `preview`, then `render vs the live site` after the deploy |
 | the homepage hero or its 원고지 note | `the wongoji note` |
+| `src/admin/**`, or the middleware or `security` in `astro.config.mjs` | `admin in the real build` |
 | the wiring between workstreams (`app/index.tsx`, `app/integration/**`) | `integration` |
 
 **Run the whole browser group** (`npm run cms:check:browser`) for a change to

@@ -1,0 +1,57 @@
+---
+/**
+ * The frame around every admin page.
+ *
+ * NOT Base.astro, on purpose: that one carries PostHog, and nothing on these
+ * pages may be sent to an analytics service. It borrows the site's stylesheet
+ * so the two look alike.
+ *
+ * No inline script, because the gate's Content-Security-Policy refuses one. The
+ * theme follows the device through ./theme.js.
+ */
+import '../styles/global.css';
+import './admin.css';
+import themeScript from './theme.js?url&no-inline';
+import { ADMIN_ROOT } from './routes.mjs';
+
+interface Props {
+  title: string;
+  /** The page's own heading differs from the tab only on the sign-in page. */
+  owner?: string;
+}
+
+const { title, owner } = Astro.props;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="color-scheme" content="light dark" />
+    <title>{title} · Admin</title>
+    <script is:inline src={themeScript}></script>
+    <link rel="icon" href="data:," />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Sarina&family=Bricolage+Grotesque:opsz,wght@12..96,500&family=Inter:wght@300;400;600&display=swap"
+    />
+  </head>
+  <body class="admin">
+    <header class="admin-bar">
+      <a class="wordmark" href={ADMIN_ROOT}>Admin</a>
+      {
+        owner !== undefined && (
+          <form method="post" action="/api/admin/signout">
+            <button type="submit">Sign out</button>
+          </form>
+        )
+      }
+    </header>
+    <main class="admin-main">
+      <slot />
+    </main>
+  </body>
+</html>

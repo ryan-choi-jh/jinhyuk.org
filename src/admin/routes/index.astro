@@ -1,0 +1,22 @@
+---
+/** GET /admin. The owner only: see ../server/gate.ts. */
+export const prerender = false;
+
+import AdminLayout from '../AdminLayout.astro';
+import { ownerOf } from '../server/gate.ts';
+
+const owner = ownerOf(Astro.locals);
+---
+
+<AdminLayout title="Home" owner={owner}>
+  <h1>Admin</h1>
+  <p>Signed in as {owner}.</p>
+  <ul class="admin-list">
+    <li>
+      <a href="/admin/health"><strong>Health</strong><span>Steps, recovery, sleep and strain</span></a>
+    </li>
+    <li>
+      <a href="https://jinhyuk-editor.vercel.app/cms"><strong>Site editor</strong><span>Edit the pages of jinhyuk.org</span></a>
+    </li>
+  </ul>
+</AdminLayout>

@@ -1,0 +1,45 @@
+---
+/**
+ * GET /admin/sign-in?return=/admin/...
+ *
+ * Public, so it says nothing about what is behind it.
+ */
+export const prerender = false;
+
+import { safeReturnPath } from '../../cms/server/auth.ts';
+import AdminLayout from '../AdminLayout.astro';
+import { ADMIN_ROOT, SIGN_IN_PATH } from '../routes.mjs';
+import { checkOwner } from '../server/owner.ts';
+
+const wanted = safeReturnPath(Astro.url.searchParams.get('return'));
+// Coming back here would redirect to itself for ever once signed in.
+const returnTo = wanted === '/' || wanted.startsWith(SIGN_IN_PATH) ? ADMIN_ROOT : wanted;
+
+const { state } = await checkOwner(Astro.cookies);
+if (state === 'owner') return Astro.redirect(returnTo, 302);
+
+const loginHref = `/api/cms/auth/login?return=${encodeURIComponent(returnTo)}`;
+---
+
+<AdminLayout title="Sign in">
+  <h1>Sign in</h1>
+  {
+    state === 'unavailable' ? (
+      <>
+        <p>GitHub could not confirm who you are. This usually clears up within a few minutes.</p>
+        <a class="admin-button" href={returnTo}>Try again</a>
+      </>
+    ) : (
+      <>
+        <p>
+          {state === 'wrong-account'
+            ? 'This GitHub account does not have access. Switch accounts on GitHub, then sign in again.'
+            : 'This area is private.'}
+        </p>
+        <a class="admin-button" href={loginHref}>
+          Sign in with GitHub
+        </a>
+      </>
+    )
+  }
+</AdminLayout>

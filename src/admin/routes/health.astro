@@ -1,0 +1,17 @@
+---
+/** GET /admin/health. The owner only: see ../server/gate.ts. */
+export const prerender = false;
+
+import AdminLayout from '../AdminLayout.astro';
+import { ownerOf } from '../server/gate.ts';
+
+const owner = ownerOf(Astro.locals);
+---
+
+<AdminLayout title="Health" owner={owner}>
+  <h1>Health</h1>
+  <section class="admin-empty">
+    <p>WHOOP is not connected yet.</p>
+    <p>Your steps, recovery, sleep and strain will appear here once it is.</p>
+  </section>
+</AdminLayout>
