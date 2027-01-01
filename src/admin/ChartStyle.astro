@@ -8,15 +8,18 @@ interface Props {
   /** Names the cookie, so each group remembers its own. */
   name: string;
   label: string;
+  /** What the charts show, on the left of the switch. */
+  note?: string;
 }
 
-const { name, label } = Astro.props;
+const { name, label, note } = Astro.props;
 const cookie = `chart-${name}`;
 const chosen = Astro.cookies.get(cookie)?.value === 'line' ? 'line' : 'bar';
 const STYLES = [['bar', 'Bar'], ['line', 'Line']] as const;
 ---
 
 <div class="chart-group">
+  {note && <p class="chart-note">{note}</p>}
   <fieldset class="chart-style">
     <legend>{label}</legend>
     {

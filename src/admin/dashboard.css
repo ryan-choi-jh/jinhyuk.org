@@ -85,20 +85,33 @@ span.dash-arrow {
   color: var(--rule);
 }
 
+/* The link back to now ends this line, where it never moves the dates. */
+.dash-basis {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+
+.admin-main .dash-basis p {
+  margin: 0;
+  font-size: inherit;
+}
+
 .dash-today {
-  padding: 0 8px;
-  line-height: 44px;
+  position: relative;
+  flex: none;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
-.admin-main .dash-basis {
-  margin: 0 0 12px;
-  font-size: 14px;
-}
-
-.admin-main .dash-charts-basis {
-  margin: 32px 0 -16px;
+/* Taller than it looks, so a finger can hit it. */
+.dash-today::after {
+  position: absolute;
+  inset: -11px 0;
+  content: '';
 }
 
 .dash-tiles {
@@ -170,6 +183,30 @@ span.dash-arrow {
 }
 
 .chart-group > .chart h2 {
+  line-height: 32px;
+}
+
+.chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+}
+
+/* The toggle sits over the end of this row. */
+.chart-group > .chart .chart-head {
+  padding-right: 104px;
+}
+
+.admin-main .chart-head p,
+.admin-main .chart-note {
+  margin: 0;
+  font-size: 13px;
+}
+
+/* On the toggle's row, without moving it. */
+.admin-main .chart-note {
+  float: left;
   line-height: 32px;
 }
 

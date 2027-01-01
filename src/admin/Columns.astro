@@ -35,6 +35,8 @@ type Key = { name: string; color: string; shape?: 'line' | 'dashed'; only?: 'bar
 
 interface Props {
   title: string;
+  /** Beside the title, smaller. */
+  note?: string;
   columns: Column[];
   lines: Line[];
   ticks: number[];
@@ -44,7 +46,7 @@ interface Props {
   legend?: Key[];
 }
 
-const { title, columns, lines, ticks, showTick, rightTicks, legend = [] } = Astro.props;
+const { title, note, columns, lines, ticks, showTick, rightTicks, legend = [] } = Astro.props;
 const share = (value: number, right = false) =>
   Math.min(100, (value / ((right ? rightTicks : ticks)?.at(-1) || 1)) * 100);
 const percent = (value: number, right = false) => `${share(value, right).toFixed(2)}%`;
@@ -74,7 +76,10 @@ const segments = lines.flatMap(({ color, right, dashed }, line) =>
 ---
 
 <section class:list={['chart', { 'chart-dense': isDense }]}>
-  <h2>{title}</h2>
+  <div class="chart-head">
+    <h2>{title}</h2>
+    {note && <p>{note}</p>}
+  </div>
   {
     legend.length > 0 && (
       <ul class="chart-legend">

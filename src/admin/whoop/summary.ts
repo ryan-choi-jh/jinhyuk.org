@@ -3,7 +3,8 @@
  *
  * One figure per metric for a period, and how it compares.
  *
- * - An average is over the days that have the metric, and says how many.
+ * - An average is over the days that have the metric, and says how many when
+ *   more than a tenth are missing.
  * - Steps, strain and energy grow all day, so a day still running is left out.
  *   Last night's sleep and recovery are final by morning, so today counts.
  * - A period is compared only when at least half of the one before is there.
@@ -13,7 +14,7 @@
 
 import { addDays } from './days.ts';
 import type { HealthDay } from './days.ts';
-import { daysBetween } from './period.ts';
+import { daysBetween, format } from './period.ts';
 import type { Period, Slot } from './period.ts';
 
 export const hoursMinutes = (ms: number) => {
@@ -39,6 +40,8 @@ export type Metric = {
   showChange: (change: number, before: number) => string;
   /** Grows through the day, so an unfinished day says nothing yet. */
   runs?: boolean;
+  /** What its top value is called, when not "Highest". */
+  top?: string;
   /** The highest of the days, not their average. */
   highest?: boolean;
   /** Comes from the recovery, which is unreliable while WHOOP calibrates. */
@@ -67,7 +70,7 @@ export const METRICS = {
     ...percent,
     calibrated: true,
   },
-  asleep: { key: 'asleep', label: 'Asleep', value: (d) => d.asleepMs, show: hoursMinutes, showChange: hoursMinutes },
+  asleep: { key: 'asleep', label: 'Asleep', value: (d) => d.asleepMs, show: hoursMinutes, showChange: hoursMinutes, top: 'Longest' },
   strain: { key: 'strain', label: 'Strain', value: (d) => d.strain, ...unit('', 1), runs: true },
   hrv: { key: 'hrv', label: 'HRV', value: (d) => d.hrvMs, ...unit(' ms'), calibrated: true },
   restingHr: {
@@ -132,7 +135,7 @@ export function average(metric: Metric, days: readonly HealthDay[], from: string
 export type Figure = {
   /** Ready to print, or null when there is nothing. */
   value: string | null;
-  /** "5 of 7 days". Null in the day view. */
+  /** "5 of 7 days". Null when nearly all are there, and in the day view. */
   coverage: string | null;
   /** "+6%", against what `basis` says. */
   change: string | null;
@@ -184,10 +187,35 @@ export function figure(metric: Metric, period: Period, days: readonly HealthDay[
   const isFair = before.days * 2 >= before.of;
   return {
     value: metric.show(now.value),
-    coverage: `${now.days} of ${now.of} ${now.of === 1 ? 'day' : 'days'}`,
+    coverage: now.days >= now.of * 0.9 ? null : `${now.days} of ${now.of} days`,
     change: isFair ? compare(metric, now.value, before.value) : null,
     soFar: false,
   };
+}
+
+/**
+ * "Highest in Dec, 16,312", over what the charts draw: days, weeks or months.
+ * Only from those that are over and have at least half their days, and null when
+ * there are not two different ones to choose from.
+ */
+export function peak(metric: Metric, slots: readonly Slot[], days: readonly HealthDay[], today: string): string | null {
+  const last = metric.runs ? addDays(today, -1) : today;
+  const found = slots
+    .filter(({ to }) => to <= last)
+    .flatMap((slot) => {
+      const { value, days: have, of } = average(metric, days, slot.from, slot.to);
+      return value === null || have * 2 < of ? [] : [{ slot, value }];
+    });
+  const [first] = found;
+  if (first === undefined || new Set(found.map(({ value }) => metric.show(value))).size < 2) return null;
+  const { slot, value } = found.reduce((best, each) => (each.value > best.value ? each : best), first);
+  const years = new Set(slots.map(({ from }) => from.slice(0, 4))).size;
+  const names: Partial<Record<Slot['opens'], string>> = {
+    day: `on ${format(slot.from, { month: 'short', day: 'numeric' })}`,
+    week: `week of ${format(slot.from, { month: 'short', day: 'numeric' })}`,
+    month: `in ${format(slot.from, { month: 'short', ...(years > 1 && { year: 'numeric' }) })}`,
+  };
+  return `${metric.top ?? 'Highest'} ${names[slot.opens]}, ${metric.show(value)}`;
 }
 
 /** The sentence above the figures, so each one need not repeat it. */

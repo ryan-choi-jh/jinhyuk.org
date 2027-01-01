@@ -34,7 +34,7 @@ export function isDate(value: string | null): value is string {
   return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === value;
 }
 
-function format(date: string, options: Intl.DateTimeFormatOptions): string {
+export function format(date: string, options: Intl.DateTimeFormatOptions): string {
   return new Date(`${date}T00:00:00Z`).toLocaleDateString('en-US', { ...options, timeZone: 'UTC' });
 }
 export const longDate = (date: string) =>

@@ -33,7 +33,7 @@ import type { Kind, SyncState } from '../whoop/records.ts';
 import { isStale, syncedAgo } from '../whoop/status.ts';
 import { storesFor } from '../whoop/store.ts';
 import type { Connection } from '../whoop/store.ts';
-import { METRICS, basis, bucketOf, figure, height, hoursMinutes, recoveryBand, ticks, weight } from '../whoop/summary.ts';
+import { METRICS, basis, bucketOf, figure, height, hoursMinutes, peak, recoveryBand, ticks, weight } from '../whoop/summary.ts';
 
 const owner = ownerOf(Astro.locals);
 const query = Astro.url.searchParams;
@@ -46,6 +46,17 @@ const NAMES: Record<View, [string, string]> = {
   quarter: ['Quarter', 'Q'],
   half: ['6 months', '6M'],
   year: ['Year', 'Y'],
+};
+
+/** The way back to the period that holds today. */
+const NOW: Record<View, string> = {
+  day: 'Today',
+  week: 'This week',
+  '2weeks': 'Current 2 weeks',
+  month: 'This month',
+  quarter: 'This quarter',
+  half: 'Current 6 months',
+  year: 'This year',
 };
 
 let connection: Connection | null = null;
@@ -135,6 +146,8 @@ const slots =
         now: bucketOf(slot, days, today),
         href: slot.from > today ? null : link(slot.opens, slot.from),
       }));
+/** What one bar or point is, when it is more than a day. */
+const averages = { day: undefined, week: 'Weekly averages', month: 'Monthly averages' }[size];
 type Now = (typeof slots)[number]['now'];
 const isCompared = view === 'day' || TILES.some((name) => show(name).change !== null);
 
@@ -237,7 +250,7 @@ const strain = slots.map(({ now }, at) =>
   }),
 );
 const HOUR = 3_600_000;
-const STEP_SIZES = [500, 1000, 2000, 3000, 4000, 5000, 10_000, 25_000];
+const STEP_SIZES = [500, 1000, 2000, 2500, 3000, 4000, 5000, 6000, 7000, 8000, 10_000, 12_000, 15_000, 20_000];
 const mostSteps = Math.max(0, ...slots.map(({ now }) => now.steps ?? 0));
 const stepTicks = ticks(mostSteps, STEP_SIZES);
 const STRAIN_TICKS = [0, 7, 14, 21];
@@ -310,15 +323,18 @@ const none = '–';
             {next === null
               ? <span class="dash-arrow" aria-hidden="true">›</span>
               : <a class="dash-arrow" href={next} aria-label="Next">›</a>}
-            {next !== null && period.view !== 'custom' && <a class="dash-today" href={`${HEALTH_PATH}?view=${view}`}>Today</a>}
           </div>
           <DateRange title={period.title} from={period.from} to={period.to < today ? period.to : today} earliest={earliest} today={today} />
         </nav>
 
-        <p class="dash-basis">{basis(period, today, isCompared)}</p>
+        <div class="dash-basis">
+          <p>{basis(period, today, isCompared)}</p>
+          {next !== null && period.view !== 'custom' && <a class="dash-today" href={`${HEALTH_PATH}?view=${view}`}>{NOW[period.view]}</a>}
+        </div>
         <dl class="dash-tiles">
           {TILES.map((name) => {
             const { value, coverage, change, soFar } = show(name);
+            const top = value === null ? null : peak(METRICS[name], slots.map(({ slot }) => slot), days, today);
             const band = name === 'recovery' && only?.recovery != null ? recoveryBand(only.recovery) : null;
             return (
               <div>
@@ -327,7 +343,7 @@ const none = '–';
                 {band && <dd><i class="dash-dot" style={`background:var(--recovery-${band})`} />{BANDS[band]}</dd>}
                 {value === null && <dd>No data</dd>}
                 {soFar && <dd>So far today</dd>}
-                {change && <dd>{change}</dd>}
+                {change ? <dd>{change}</dd> : top && <dd>{top}</dd>}
                 {coverage && <dd>{coverage}</dd>}
               </div>
             );
@@ -336,10 +352,10 @@ const none = '–';
 
         {view !== 'day' && (
           <>
-            {size !== 'day' && <p class="dash-basis dash-charts-basis">The charts show the daily average of each {size}.</p>}
             <ChartStyle name="wide" label="Show steps and strain as">
               <Columns
                 title="Steps and strain"
+                note={averages}
                 columns={both}
                 lines={[{ color: STEPS }, { color: STRAIN, right: true }]}
                 ticks={bothTicks}
@@ -351,7 +367,7 @@ const none = '–';
                 ]}
               />
             </ChartStyle>
-            <ChartStyle name="grid" label="Show the four charts as">
+            <ChartStyle name="grid" label="Show the four charts as" note={averages}>
               <div class="dash-charts">
                 <Columns title="Steps" columns={steps} lines={[{ color: STEPS }]} ticks={stepTicks} showTick={compact} />
                 <Columns

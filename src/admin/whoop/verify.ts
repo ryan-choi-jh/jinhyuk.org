@@ -28,7 +28,7 @@ import { open, seal } from './seal.ts';
 import { stepHistory, tally } from './steps.ts';
 import { postgresStore } from './store.ts';
 import type { Connection, ConnectionStore } from './store.ts';
-import { METRICS, average, basis, bucketOf, climb, distance, figure, height, hoursMinutes, recoveryBand, ticks, weight } from './summary.ts';
+import { METRICS, average, basis, bucketOf, climb, distance, figure, height, hoursMinutes, peak, recoveryBand, ticks, weight } from './summary.ts';
 import { sync, syncBody } from './sync.ts';
 import { totalsOf, workoutChange } from './workouts.ts';
 
@@ -630,7 +630,7 @@ console.log('\nFigures');
   await check('steps leave today out, and compare with the same days of last week', () => {
     assert.deepEqual(figure(METRICS.steps, week, days, WEDNESDAY), {
       value: '10,000', // (9,000 + 11,000) / 2
-      coverage: '2 of 2 days',
+      coverage: null,
       change: '+25%', // against (7,000 + 9,000) / 2
       soFar: false,
     });
@@ -638,7 +638,7 @@ console.log('\nFigures');
   await check('recovery is final by morning, so today counts', () => {
     const { value, coverage, change } = figure(METRICS.recovery, week, days, WEDNESDAY);
     assert.equal(value, '60%');
-    assert.equal(coverage, '3 of 3 days');
+    assert.equal(coverage, null);
     assert.equal(change, 'No change'); // (40 + 40 + 100) / 3
   });
   await check('the page says what it compares with', () => {
@@ -648,7 +648,7 @@ console.log('\nFigures');
   await check('a finished week is compared with a whole week', () => {
     const last = periodOf('week', '2026-12-21', WEDNESDAY);
     const { value, coverage, change } = figure(METRICS.steps, last, days, WEDNESDAY);
-    assert.deepEqual([value, coverage, change], ['38,000', '7 of 7 days', null]);
+    assert.deepEqual([value, coverage, change], ['38,000', null, null]);
   });
   await check('on Monday there is no step average yet', () => {
     const monday28 = periodOf('week', '2026-12-28', '2026-12-28');
@@ -678,7 +678,7 @@ console.log('\nFigures');
     // February's 28 days against all 31 of January, whose last three are huge.
     const all = [...run('2026-01-01', 28, 1000), ...run('2026-01-29', 3, 32_000), ...run('2026-02-01', 28, 4000)];
     const { coverage, change } = figure(METRICS.steps, periodOf('month', '2026-02-10', '2026-06-01'), all, '2026-06-01');
-    assert.deepEqual([coverage, change], ['28 of 28 days', 'No change']); // (28,000 + 96,000) / 31 = 4,000
+    assert.deepEqual([coverage, change], [null, 'No change']); // (28,000 + 96,000) / 31 = 4,000
     // On March 31, 30 days are over. February never had that many, so all of it counts.
     const march = [...run('2026-02-01', 28, 2000), ...run('2026-03-01', 30, 3000)];
     assert.equal(figure(METRICS.steps, periodOf('month', '2026-03-31', '2026-03-31'), march, '2026-03-31').change, '+50%');
@@ -687,9 +687,30 @@ console.log('\nFigures');
     const all = [...run('2025-08-14', 140, 5000), ...run('2026-01-01', 365, 6000)];
     const year = periodOf('year', '2026-05-05', '2027-02-01');
     assert.deepEqual(figure(METRICS.steps, year, all, '2027-02-01'), {
-      value: '6,000', coverage: '365 of 365 days', change: null, soFar: false,
+      value: '6,000', coverage: null, change: null, soFar: false,
     });
     assert.match(basis(year, '2027-02-01', false), /^Daily averages\. Not enough is saved from the year before/);
+  });
+  await check('the peak is the best month that is over and mostly saved', () => {
+    const slots = slotsOf(periodOf('year', '2026-06-01', '2026-04-10'));
+    const fill = (month: string, count: number, steps: number) =>
+      Array.from({ length: count }, (_, index) => day(addDays(`2026-${month}-01`, index), { steps, asleepMs: steps * 3600 }));
+    const all = [...fill('01', 31, 5000), ...fill('02', 28, 7000), ...fill('03', 10, 9000), ...fill('04', 10, 9999)];
+    // March has a third of its days, and April is still running.
+    assert.equal(peak(METRICS.steps, slots, all, '2026-04-10'), 'Highest in Feb, 7,000');
+    assert.equal(peak(METRICS.asleep, slots, all, '2026-04-10'), 'Longest in Feb, 7h 00m');
+    assert.equal(peak(METRICS.steps, slots, fill('01', 31, 5000), '2026-04-10'), null);
+    const week = slotsOf(periodOf('week', '2026-01-28', '2026-04-10')); // Jan 26 to Feb 1
+    assert.equal(peak(METRICS.steps, week, all, '2026-04-10'), 'Highest on Feb 1, 7,000');
+    assert.equal(peak(METRICS.steps, week, all, '2026-02-01'), null); // Feb 1 is not over
+    const quarter = slotsOf(periodOf('quarter', '2026-01-28', '2026-04-10'));
+    assert.equal(peak(METRICS.steps, quarter, all.slice(0, 59), '2026-04-10'), 'Highest week of Feb 2, 7,000');
+  });
+  await check('the days are counted only when more than a tenth are missing', () => {
+    const month = periodOf('month', '2026-04-10', '2026-06-01');
+    const april = Array.from({ length: 30 }, (_, index) => day(addDays('2026-04-01', index), { steps: 1 }));
+    assert.equal(figure(METRICS.steps, month, april.slice(3), '2026-06-01').coverage, null);
+    assert.equal(figure(METRICS.steps, month, april.slice(4), '2026-06-01').coverage, '26 of 30 days');
   });
   await check('a bar for a week or month averages its days, and counts its bands', () => {
     const [week1] = slotsOf(periodOf('quarter', '2026-10-01', '2030-01-01')); // Oct 1 to 4

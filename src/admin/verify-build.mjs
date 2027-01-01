@@ -289,7 +289,7 @@ if (process.env.TEST_DATABASE_URL === undefined) {
     const week = await read('/admin/health?view=week&date=2026-12-23');
     for (const words of [
       'Dec 21 – Dec 27, 2026',
-      'Steps 5,006 No change 7 of 7 days',
+      'Steps 5,006 No change Recovery 60%',
       'Recovery 60%',
       'Asleep 7h 30m',
       'Strain 12.4',
