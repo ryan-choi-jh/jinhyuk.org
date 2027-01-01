@@ -28,7 +28,7 @@ import { open, seal } from './seal.ts';
 import { stepHistory, tally } from './steps.ts';
 import { postgresStore } from './store.ts';
 import type { Connection, ConnectionStore } from './store.ts';
-import { METRICS, average, basis, bucketOf, climb, distance, figure, height, hoursMinutes, peak, recoveryBand, ticks, weight } from './summary.ts';
+import { METRICS, average, basis, bucketOf, climb, distance, figure, height, hoursMinutes, peak, reached, recoveryBand, ticks, weight } from './summary.ts';
 import { sync, syncBody } from './sync.ts';
 import { totalsOf, workoutChange } from './workouts.ts';
 
@@ -705,6 +705,17 @@ console.log('\nFigures');
     assert.equal(peak(METRICS.steps, week, all, '2026-02-01'), null); // Feb 1 is not over
     const quarter = slotsOf(periodOf('quarter', '2026-01-28', '2026-04-10'));
     assert.equal(peak(METRICS.steps, quarter, all.slice(0, 59), '2026-04-10'), 'Highest week of Feb 2, 7,000');
+  });
+  await check('a metric on its own adds up its finished days and finds the best', () => {
+    const some = [
+      day('2025-12-31', { steps: 99_999 }),
+      day('2026-01-01', { steps: 10_000 }), day('2026-01-02', { steps: 9999 }), day('2026-01-03', {}),
+      day('2026-01-04', { steps: 12_000 }), day('2026-01-05', { steps: 50_000, partial: true }),
+    ];
+    assert.deepEqual(reached(METRICS.steps, some, '2026-01-01', '2026-12-31', 10_000), {
+      total: 31_999, count: 2, of: 3, best: { date: '2026-01-04', value: 12_000 },
+    });
+    assert.equal(reached(METRICS.steps, [], '2026-01-01', '2026-12-31', 1).best, null);
   });
   await check('the days are counted only when more than a tenth are missing', () => {
     const month = periodOf('month', '2026-04-10', '2026-06-01');

@@ -114,12 +114,30 @@ export const METRICS = {
 
 export type Average = { value: number | null; days: number; of: number };
 
-export function average(metric: Metric, days: readonly HealthDay[], from: string, to: string): Average {
-  const values = days
+/** The days that have the metric and can be counted. */
+function counted(metric: Metric, days: readonly HealthDay[], from: string, to: string) {
+  return days
     .filter(({ date }) => date >= from && date <= to)
     .filter((day) => !(metric.runs && day.partial) && !(metric.calibrated && day.calibrating))
-    .map(metric.value)
-    .filter((value): value is number => value !== null);
+    .flatMap((day) => {
+      const value = metric.value(day);
+      return value === null ? [] : [{ date: day.date, value }];
+    });
+}
+
+/** All of the days together, how many got to `mark`, and the best one. */
+export function reached(metric: Metric, days: readonly HealthDay[], from: string, to: string, mark: number) {
+  const all = counted(metric, days, from, to);
+  return {
+    total: all.reduce((sum, { value }) => sum + value, 0),
+    count: all.filter(({ value }) => value >= mark).length,
+    of: all.length,
+    best: all.reduce<(typeof all)[number] | null>((best, day) => (best && best.value >= day.value ? best : day), null),
+  };
+}
+
+export function average(metric: Metric, days: readonly HealthDay[], from: string, to: string): Average {
+  const values = counted(metric, days, from, to).map(({ value }) => value);
   return {
     value:
       values.length === 0

@@ -1,0 +1,118 @@
+---
+/**
+ * One metric on its own, opened from its tile. The shape of a phone screen, so a
+ * screenshot of it can be shared without the rest of the page.
+ *
+ * It is an HTML popover: Escape, a click outside and the button all close it, and
+ * none of that needs a script.
+ */
+import { hoursMinutes, recoveryBand, reached } from './whoop/summary.ts';
+import type { Metric } from './whoop/summary.ts';
+import type { HealthDay } from './whoop/days.ts';
+import { format } from './whoop/period.ts';
+import type { Period, Slot } from './whoop/period.ts';
+
+export type DetailName = 'steps' | 'recovery' | 'asleep' | 'strain';
+
+interface Props {
+  id: string;
+  name: DetailName;
+  metric: Metric;
+  /** The tile's own figure. */
+  value: string;
+  period: Period;
+  days: readonly HealthDay[];
+  /** What the charts draw, and its value for this metric. */
+  bars: { slot: Slot; value: number | null; soFar: boolean }[];
+}
+
+const HOUR = 3_600_000;
+const KINDS: Record<DetailName, {
+  color: string;
+  /** Short enough to sit on a narrow bar. */
+  brief: (value: number) => string;
+  mark: number;
+  marked: string;
+  best: string;
+  /** A line across the chart. */
+  goal?: string;
+}> = {
+  steps: {
+    color: 'var(--chart-steps)',
+    // Thousands. The goal's label says so.
+    brief: (value) => (value / 1000).toFixed(1),
+    mark: 10_000,
+    marked: 'Days at 10K or more',
+    best: 'Best day',
+    goal: '10K',
+  },
+  recovery: {
+    color: 'var(--recovery-green)',
+    brief: (value) => String(Math.round(value)),
+    mark: 67,
+    marked: 'Green days',
+    best: 'Best day',
+  },
+  asleep: {
+    color: 'var(--sleep-rem)',
+    brief: (value) => hoursMinutes(value).replace(/h (\d+)m/, ':$1'),
+    mark: 7 * HOUR,
+    marked: 'Nights of 7 hours or more',
+    best: 'Longest night',
+  },
+  strain: {
+    color: 'var(--chart-strain)',
+    brief: (value) => value.toFixed(1),
+    mark: 14,
+    marked: 'Days at 14 or more',
+    best: 'Hardest day',
+  },
+};
+
+const { id, name, metric, value, period, days, bars } = Astro.props;
+const kind = KINDS[name];
+const { total, count, of, best } = reached(metric, days, period.from, period.to, kind.mark);
+const isLong = period.from.slice(0, 4) !== period.to.slice(0, 4);
+const day = (date: string) => format(date, { month: 'short', day: 'numeric', ...(isLong && { year: 'numeric' }) });
+const rows = [
+  ...(name === 'steps' ? [{ label: 'Total', text: metric.show(total) }] : []),
+  { label: kind.marked, text: `${count} of ${of}` },
+  ...(best === null ? [] : [{ label: kind.best, text: `${metric.show(best.value)}, ${day(best.date)}` }]),
+];
+
+const top = Math.max(kind.goal ? kind.mark : 0, ...bars.map((bar) => bar.value ?? 0)) || 1;
+const percent = (amount: number) => `${((amount / top) * 100).toFixed(2)}%`;
+const hasNumbers = bars.length <= 12;
+---
+
+<section id={id} popover class="detail" aria-label={`${metric.label}, ${period.title}`}>
+  <button class="detail-close" type="button" popovertarget={id} popovertargetaction="hide" aria-label="Close">
+    <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M3 3l10 10M13 3L3 13"></path></svg>
+  </button>
+  <header>
+    <h2>{metric.label}</h2>
+    <p>{period.title}</p>
+  </header>
+  <p class="detail-value"><strong>{value}</strong> daily average</p>
+  <div class="detail-chart" aria-hidden="true">
+    <div class="detail-plot">
+      {bars.map((bar) => (
+        <span>
+          {bar.value !== null && (
+            <i
+              class:list={{ 'detail-so-far': bar.soFar }}
+              style={`height:${percent(bar.value)};background:${name === 'recovery' ? `var(--recovery-${recoveryBand(bar.value)})` : kind.color}`}
+            >
+              {hasNumbers && <b>{kind.brief(bar.value)}</b>}
+            </i>
+          )}
+        </span>
+      ))}
+      {kind.goal && <em style={`bottom:${percent(kind.mark)}`}><b>{kind.goal}</b></em>}
+    </div>
+    <div class="detail-labels">{bars.map(({ slot }) => <span>{slot.short}</span>)}</div>
+  </div>
+  <dl>
+    {rows.map(({ label, text }) => <div><dt>{label}</dt><dd>{text}</dd></div>)}
+  </dl>
+</section>

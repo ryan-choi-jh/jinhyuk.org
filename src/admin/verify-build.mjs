@@ -296,6 +296,8 @@ if (process.env.TEST_DATABASE_URL === undefined) {
     ]) {
       assert.ok(week.includes(words), `missing: ${words}`);
     }
+    // The panel for one metric: 5,003 to 5,009 add up to 35,042.
+    assert.match(week, /5,006 daily average .*Total 35,042 Days at 10K or more 0 of 7 Best day 5,009, Dec 21/);
     // Bars unless a chart's own cookie says lines, and only 'line' is understood.
     const chosen = async (cookie) => {
       const { body } = await ask('/admin/health', { host, cookie: `${session}; ${cookie}` });

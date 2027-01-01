@@ -14,6 +14,7 @@ import ChartStyle from '../ChartStyle.astro';
 import Columns from '../Columns.astro';
 import type { Column } from '../Columns.astro';
 import DateRange from '../DateRange.astro';
+import Detail from '../Detail.astro';
 import Figures from '../Figures.astro';
 import Workouts from '../Workouts.astro';
 import '../dashboard.css';
@@ -338,7 +339,11 @@ const none = '–';
             const band = name === 'recovery' && only?.recovery != null ? recoveryBand(only.recovery) : null;
             return (
               <div>
-                <dt>{METRICS[name].label}</dt>
+                <dt>
+                  {value !== null && view !== 'day'
+                    ? <button type="button" popovertarget={`detail-${name}`} aria-label={`${METRICS[name].label}, show on its own`}>{METRICS[name].label}</button>
+                    : METRICS[name].label}
+                </dt>
                 <dd class="dash-value">{value ?? none}</dd>
                 {band && <dd><i class="dash-dot" style={`background:var(--recovery-${band})`} />{BANDS[band]}</dd>}
                 {value === null && <dd>No data</dd>}
@@ -349,6 +354,25 @@ const none = '–';
             );
           })}
         </dl>
+
+        {view !== 'day' && TILES.map((name) => {
+          const { value } = show(name);
+          return value !== null && (
+            <Detail
+              id={`detail-${name}`}
+              name={name}
+              metric={METRICS[name]}
+              value={value}
+              period={period}
+              days={days}
+              bars={slots.map(({ slot, now }) => ({
+                slot,
+                value: now[name === 'asleep' ? 'asleepMs' : name],
+                soFar: now.running || (now.runningDay && METRICS[name].runs === true),
+              }))}
+            />
+          );
+        })}
 
         {view !== 'day' && (
           <>

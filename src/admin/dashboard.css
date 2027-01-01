@@ -127,6 +127,216 @@ span.dash-arrow {
   border-radius: 8px;
 }
 
+.dash-tiles button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* The whole tile is the button. */
+.dash-tiles > div:has(button) {
+  position: relative;
+}
+
+.dash-tiles button::after {
+  position: absolute;
+  inset: -1px;
+  border-radius: 8px;
+  content: '';
+}
+
+.dash-tiles > div:has(button:hover) {
+  border-color: var(--muted);
+}
+
+.dash-tiles button:focus-visible {
+  outline: none;
+}
+
+.dash-tiles button:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* One metric on its own: 9 by 16 on a computer, the whole screen on a phone. */
+.detail {
+  box-sizing: border-box;
+  height: min(100dvh - 48px, 840px);
+  aspect-ratio: 9 / 16;
+  margin: auto;
+  padding: 56px 36px;
+  overflow: visible;
+  border: 1px solid var(--rule);
+  border-radius: 20px;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.detail:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+
+.detail::backdrop {
+  background: rgb(0 0 0 / 0.6);
+}
+
+html:has(.detail:popover-open) {
+  overflow: hidden;
+}
+
+.detail header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 16px;
+}
+
+.detail h2,
+.admin-main .detail header p {
+  margin: 0;
+  color: var(--ink);
+  font: 400 20px/1.4 var(--sans);
+}
+
+.admin-main .detail .detail-value {
+  margin: 20px 0 0;
+  color: var(--muted);
+  font-size: 16px;
+}
+
+.detail-value strong {
+  display: block;
+  color: var(--ink);
+  font-size: 84px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.detail-chart {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 120px;
+  margin: 52px 0 24px;
+}
+
+.detail-plot {
+  position: relative;
+  display: flex;
+  flex: 1;
+  border-bottom: 1px solid var(--rule);
+}
+
+.detail-plot span {
+  position: relative;
+  flex: 1;
+  margin: 0 clamp(1px, 0.7%, 4px);
+}
+
+.detail-plot i {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 4px 4px 0 0;
+}
+
+.detail-so-far {
+  opacity: 0.45;
+}
+
+.detail-plot i b {
+  position: absolute;
+  bottom: calc(100% + 2px);
+  left: 50%;
+  /* Over the goal's line, which would otherwise run through the number. */
+  z-index: 1;
+  padding: 2px 1px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 11px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+  transform: translateX(-50%);
+}
+
+/* The goal, over the bars, with its number in the margin. */
+.detail-plot em {
+  position: absolute;
+  right: 0;
+  left: 0;
+  border-top: 1.5px dashed var(--ink);
+}
+
+.detail-plot em b {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 5px);
+  font: 400 12px/1 var(--sans);
+  transform: translateY(-50%);
+}
+
+.detail-labels {
+  display: flex;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.detail-labels span {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.detail dl {
+  margin: 0;
+}
+
+.detail dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--rule);
+  font-size: 15px;
+}
+
+.detail dt {
+  color: var(--muted);
+}
+
+.detail dd {
+  margin: 0;
+  text-align: right;
+}
+
+/* Outside the panel, so it stays out of a screenshot. */
+.detail-close {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 8px);
+  width: 44px;
+  height: 44px;
+  padding: 14px;
+  border: 0;
+  background: none;
+  color: #fff;
+  cursor: pointer;
+}
+
+.detail-close svg {
+  display: block;
+}
+
 .dash-tiles dt,
 .dash-tiles dd {
   margin: 0;
@@ -807,6 +1017,28 @@ span.dash-arrow {
 }
 
 @media (max-width: 720px) {
+  .detail {
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    aspect-ratio: auto;
+    padding: 88px 36px 72px;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .detail-close {
+    top: 16px;
+    right: 16px;
+    left: auto;
+    color: var(--muted);
+  }
+
+  .detail-plot i b {
+    font-size: 10px;
+  }
+
   .dates {
     /* The arrows' own room would push the dates in from the edge. */
     margin-left: -12px;

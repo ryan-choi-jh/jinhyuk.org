@@ -13,6 +13,7 @@ in the editor build on Vercel. The public site on GitHub Pages has none of it.
 | `Columns.astro` | One chart, as bars and as lines. No chart library |
 | `Figures.astro`, `Workouts.astro` | The lists under the charts |
 | `whoop/body.ts` | Weight and height. WHOOP keeps no history, so each change is written down here |
+| `Detail.astro` | One metric on its own, opened from its tile. Shaped like a phone screen, for sharing |
 | `DateRange.astro`, `calendar.js` | The calendar for picking any dates. Works as two date fields without the script |
 | `ChartStyle.astro` | The bars or lines toggle. A cookie remembers it |
 | `AdminLayout.astro` | The page frame. No analytics, no inline script |
